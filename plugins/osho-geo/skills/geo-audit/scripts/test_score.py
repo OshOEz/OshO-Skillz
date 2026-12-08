@@ -37,7 +37,7 @@ def base_run(**states):
 def test_all_pass_scores_100():
     r = score_page(base_run(), CATALOG)
     assert r["score"] == 100 and r["verdict"] == "SHIP", r
-    assert r["coverage"] == {"scored": 80, "total": 80} and r["not_measured"] == [], r
+    assert (r["coverage"]["scored"], r["coverage"]["total"]) == (80, 80) and r["not_measured"] == [], r
     assert r["dimensions"]["C"] == 100 and r["blocked"] is False and r["capped"] is False, r
     assert r["target"] == "https://example.org/" and r["profile"] == "landing-page", r
 
@@ -45,7 +45,7 @@ def test_all_pass_scores_100():
 def test_unknown_items_leave_score():
     r = score_page(base_run(A01="unknown", A05="unknown"), CATALOG)
     assert r["score"] == 100, r
-    assert r["coverage"] == {"scored": 78, "total": 80}, r
+    assert (r["coverage"]["scored"], r["coverage"]["total"]) == (78, 80), r
     assert r["not_measured"] == ["A01", "A05"], r
 
 
@@ -76,7 +76,30 @@ def test_too_little_coverage():
     unknown = [i for i in ids if i not in VETOES][:41]
     r = score_page(base_run(**{i: "unknown" for i in unknown}), CATALOG)
     assert r["score"] is None and r["verdict"] == "UNDECIDED", r
-    assert r["coverage"] == {"scored": 39, "total": 80} and len(r["not_measured"]) == 41, r
+    assert (r["coverage"]["scored"], r["coverage"]["total"]) == (39, 80), r
+    assert len(r["not_measured"]) == 41, r
+
+
+def test_guard_keeps_block():
+    ids = ["%s%02d" % (d, n) for d in DIMENSIONS for n in range(1, 11)]
+    states = {i: "unknown" for i in [i for i in ids if i not in VETOES][:41]}
+    r = score_page(base_run(T04="fail", C01="fail", **states), CATALOG)
+    assert r["blocked"] is True and r["score"] is None and r["verdict"] == "BLOCK", r
+    assert {"T04", "C01"} <= set(r["vetoes"]) and r["raw"]["veto_count"] == 2, r
+
+
+def test_thin_dimension_gives_no_score():
+    # Without the floor, A scored on A10 alone weighs its full 0.25 and the page shows 100.
+    r = score_page(base_run(**{"A%02d" % n: "unknown" for n in range(1, 10)}), CATALOG)
+    assert r["score"] is None and r["verdict"] == "UNDECIDED" and r["blocked"] is False, r
+    assert r["thin_dimensions"] == ["A"], r
+    assert r["coverage"]["by_dimension"]["A"] == {"scored": 1, "total": 10}, r
+
+
+def test_half_observed_dimension_scores():
+    r = score_page(base_run(**{"A%02d" % n: "unknown" for n in range(1, 6)}), CATALOG)
+    assert r["score"] == 100 and r["thin_dimensions"] == [], r
+    assert r["coverage"]["by_dimension"]["A"] == {"scored": 5, "total": 10}, r
 
 
 def test_aggregate_mean():

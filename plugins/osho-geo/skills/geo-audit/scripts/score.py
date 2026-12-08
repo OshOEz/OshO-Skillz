@@ -29,13 +29,17 @@ def score_page(run, catalog_path):
     if vetoes_unknown:
         raise ValueError("un critère bloquant doit être observé (pass, partial ou fail) : %s"
                          % ", ".join(vetoes_unknown))
-    scored = sum(1 for i in items if i.get("state") in ("pass", "partial", "fail"))
-    page = {"target": run.get("target", ""), "profile": run.get("profile", ""), "score": None,
-            "verdict": "UNDECIDED", "blocked": False, "capped": False,
-            "coverage": {"scored": scored, "total": len(items)}, "dimensions": {},
-            "not_measured": not_measured, "vetoes": [], "raw": {}}
-    if len(not_measured) > MAX_UNKNOWN:
-        return page
+    observed = {i["id"] for i in items if i.get("state") in ("pass", "partial", "fail")}
+    # The calculator drops `na` items from a dimension yet keeps its full weight: a dimension
+    # scored on too few of its items would weigh as much as a complete one.
+    by_dimension = {}
+    for name, dim in framework["dimensions"].items():
+        width = dim.get("id_width", 1)
+        ids = {dim["item_prefix"] + str(n).zfill(width) for n in range(1, dim["item_count"] + 1)}
+        applicable = [i["id"] for i in items if i["id"] in ids and i.get("state") != "na"]
+        if applicable:
+            by_dimension[name] = {"scored": len(observed.intersection(applicable)), "total": len(applicable)}
+    thin = [k for k, v in by_dimension.items() if v["scored"] * 2 < v["total"]]
 
     # The calculator accepts `na` only for conditional items: derive a catalog where the unknown ones are.
     policies = framework.setdefault("item_policies", {})
@@ -54,9 +58,16 @@ def score_page(run, catalog_path):
     if done.returncode != 0:
         raise ValueError("rubric-score.py refused the run: %s" % done.stderr.strip())
     raw = json.loads(done.stdout)
-    page.update({"score": raw.get("final_overall_score"), "verdict": raw["verdict"],
-                 "capped": raw["cap_applied"], "vetoes": raw["veto_items_failed"], "raw": raw,
-                 "dimensions": {k: math.floor(v) for k, v in raw.get("dimension_scores", {}).items()}})
+    page = {"target": run.get("target", ""), "profile": run.get("profile", ""),
+            "score": raw.get("final_overall_score"), "verdict": raw["verdict"], "blocked": False,
+            "capped": raw["cap_applied"],
+            "coverage": {"scored": len(observed), "total": len(items), "by_dimension": by_dimension},
+            "dimensions": {k: math.floor(v) for k, v in raw.get("dimension_scores", {}).items()},
+            "not_measured": not_measured, "thin_dimensions": thin,
+            "vetoes": raw["veto_items_failed"], "raw": raw}
+    # osho-geo guards, after the calculator so that its BLOCK and failed vetoes always show.
+    if (len(not_measured) > MAX_UNKNOWN or thin) and raw["verdict"] != "BLOCK":
+        page.update({"score": None, "verdict": "UNDECIDED", "capped": False})
     page["blocked"] = raw["verdict"] == "BLOCK" and page["score"] is None
     return page
 
