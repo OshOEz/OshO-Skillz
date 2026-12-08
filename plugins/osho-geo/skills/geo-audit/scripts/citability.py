@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified for osho-geo: standard library only (html.parser instead of requests/bs4), reads HTML instead of fetching a URL, French patterns beside the English ones, paragraphs joined by newlines so the structure bonus is reachable, sentence-opening capitals not counted as proper nouns, SSR hint from fetch_page.py.
+# Modified for osho-geo: standard library only (html.parser instead of requests/bs4), reads HTML instead of fetching a URL, French patterns beside the English ones, paragraphs joined by newlines so the structure bonus is reachable, sentence-opening capitals not counted as proper nouns, SSR hint from fetch_page.py; blocks keep only top-level h1-h4/p/ul/ol/table (nested ones were scored twice), inline text joined with spaces (get_text(strip=True) glued words), noscript/template skipped.
 """
 Citability Scorer — Analyzes content blocks for AI citation readiness.
 Scores passages based on how likely AI models are to cite them.
@@ -57,7 +57,7 @@ def score_passage(text: str, heading: Optional[str] = None) -> dict:
         r"\b\w+\s+means?\s",
         r"\b\w+\s+(?:can be |are )?defined\s+as\s",
         r"\bin\s+(?:simple|other)\s+(?:terms|words)\s*,",
-        r"\b\w+\s+(?:est|sont)\s+(?:un|une|le|la|les|des|l['’])",
+        r"\b\w+\s+(?:est|sont)\s+(?:(?:un|une|le|la|les|des)\s|l['’])",
         r"\b\w+\s+(?:désignent|désigne|signifient|signifie|veut\s+dire)\s",
         r"\b\w+\s+(?:se\s+définit|se\s+définissent|est\s+définie?|sont\s+définie?s)\s+comme\s",
         r"\b(?:en\s+d['’]autres\s+termes|autrement\s+dit|en\s+termes\s+simples)\s*,",
@@ -165,7 +165,7 @@ def score_passage(text: str, heading: Optional[str] = None) -> dict:
 
     # Contains list-like structures
     if re.search(r"(?:first|second|third|finally|additionally|moreover|furthermore"
-                 r"|premièrement|deuxièmement|troisièmement|ensuite|enfin|de plus|en outre|par ailleurs)",
+                 r"|\b(?:premièrement|deuxièmement|troisièmement|ensuite|enfin|de plus|en outre|par ailleurs)\b)",
                  text, re.IGNORECASE):
         sr_score += 4
 

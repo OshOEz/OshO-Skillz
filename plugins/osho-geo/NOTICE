@@ -53,6 +53,11 @@ REF = skills/geo-audit/references (relative to this plugin).
        newlines so the structure bonus is reachable; a capital that only
        opens a sentence is not counted as a proper noun; study attribution
        removed from the docstring. Length band and weights unchanged.
+       Block extraction: only top-level h1-h4/p/ul/ol/table are scored
+       (upstream also scored nested ones, so a <p> inside <li>/<td>
+       counted twice); inline text is joined with spaces (upstream
+       get_text(strip=True) glued words across inline tags); noscript
+       and template are skipped.
      scripts/fetch_page.py (SSR detection, lines 139-196) -> S/citability.py
        Rewritten as ssr_hint(html): exact root ids app, root, __next,
        __nuxt; "client" when a root holds under 200 characters of text and
@@ -69,7 +74,7 @@ REF = skills/geo-audit/references (relative to this plugin).
      skills/ayrank-answer-first-page/check_page.py -> S/check_page.py
        Checks wrapped in analyze(html) -> dict so they can be imported;
        JSON-LD that is not an object is skipped; a single mainEntity
-       Question is accepted. The CLI prints the same lines.
+       Question is accepted; acceptedAnswer: null no longer crashes. The CLI prints the same lines.
      skills/ayrank-ai-crawler-check/SKILL.md (bot table) -> REF/ai-bots.md
        Only the bot table and its two notes; "Checked by" column (AY Rank
        API) dropped, ChatGPT-User row added.

@@ -1,4 +1,4 @@
-# Modified for osho-geo: checks wrapped in analyze(html) -> dict so collect.py can import them; JSON-LD that is not an object is skipped instead of crashing; the CLI prints the same lines.
+# Modified for osho-geo: checks wrapped in analyze(html) -> dict so collect.py can import them; JSON-LD that is not an object is skipped instead of crashing; a single mainEntity Question (not a list) is accepted; acceptedAnswer: null no longer crashes; the CLI prints the same lines.
 # Checks a saved HTML page for an answer-first layout: JSON-LD types, FAQPage shape,
 # words between the h1 and the first h2, and table count. Python 3.8+, standard library only.
 # Usage: python3 check_page.py page.html

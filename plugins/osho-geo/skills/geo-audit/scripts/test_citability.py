@@ -21,6 +21,22 @@ def test_french_definition_scores_like_english():
     assert plain == 20, plain
 
 
+def test_french_definition_needs_whole_article():
+    # "est lent", "est largement", "sont desservis" start like an article but are not one.
+    assert abq("Le service est lent et la page est largement ignorée par les moteurs.") == 20
+    assert abq("Les quartiers sont desservis par trois lignes de bus chaque jour.") == 20
+
+
+def test_french_list_word_needs_boundary():
+    def sr(text):
+        return score_passage(text)["breakdown"]["structural_readability"]
+    plusieurs = sr("La page se lit de plusieurs façons selon le moteur qui la consulte.")
+    nombreuses = sr("La page se lit de nombreuses façons selon le moteur qui la consulte.")
+    de_plus = sr("De plus, la page se lit vite selon le moteur qui la consulte bien.")
+    assert plusieurs == nombreuses, (plusieurs, nombreuses)
+    assert de_plus == nombreuses + 4, (de_plus, nombreuses)
+
+
 def test_french_attribution_detected():
     base = "{} le chômage recule nettement dans les régions du sud cette année"
     without = abq(base.format("Pour beaucoup,"))
