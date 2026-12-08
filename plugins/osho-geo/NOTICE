@@ -45,7 +45,18 @@ REF = skills/geo-audit/references (relative to this plugin).
    Commit:     989cae0
 
    Files taken, unchanged: none yet.
-   Files taken, modified:  none yet.
+   Files taken, modified:
+     scripts/citability_scorer.py        -> S/citability.py
+       Standard library only (html.parser instead of requests/bs4/lxml);
+       analyze_html(html) replaces analyze_page_citability(url), no network;
+       French patterns added beside the English ones; paragraphs joined by
+       newlines so the structure bonus is reachable; a capital that only
+       opens a sentence is not counted as a proper noun; study attribution
+       removed from the docstring. Length band and weights unchanged.
+     scripts/fetch_page.py (SSR detection, lines 139-196) -> S/citability.py
+       Rewritten as ssr_hint(html): exact root ids app, root, __next,
+       __nuxt; "client" when a root holds under 200 characters of text and
+       the rest of the body under 200.
 
 
 3. ayrank-skills
@@ -55,6 +66,10 @@ REF = skills/geo-audit/references (relative to this plugin).
 
    Files taken, unchanged: none.
    Files taken, modified:
+     skills/ayrank-answer-first-page/check_page.py -> S/check_page.py
+       Checks wrapped in analyze(html) -> dict so they can be imported;
+       JSON-LD that is not an object is skipped; a single mainEntity
+       Question is accepted. The CLI prints the same lines.
      skills/ayrank-ai-crawler-check/SKILL.md (bot table) -> REF/ai-bots.md
        Only the bot table and its two notes; "Checked by" column (AY Rank
        API) dropped, ChatGPT-User row added.
@@ -64,14 +79,9 @@ REF = skills/geo-audit/references (relative to this plugin).
     when it copies the file, and deletes them here) <==
 
    geo-seo-claude 989cae0:
-     scripts/citability_scorer.py
-     scripts/fetch_page.py (SSR detection)
      templates/geo-report-style.css
      templates/geo-report-template.html
      schema/*.json
-
-   ayrank-skills 75d2d40:
-     skills/ayrank-answer-first-page/check_page.py
 
 
 MIT License text (geo-seo-claude, ayrank-skills; same terms, the copyright
