@@ -46,6 +46,22 @@ Installé par le bootstrap (`osho-mantis@osho-skillz`). Lance les skills [google
 | `mantis_source.py` | Script | Copie de Mantis figée sur le commit de `mantis.lock` (`ensure`, ou `ensure --commit <sha>` à la reprise d'un audit), commits de retard sur google/mantis (`behind`), skills changés et contrat des étapes (`diff`) ; self-test : `python3 skills/mantis-run/scripts/test_mantis_source.py` |
 | `mantis.lock` | Fichier | Commit accepté de Mantis, pris sur le fork `OshOEz/mantis` ; seul `/mantis-update` le change |
 
+## osho-geo
+
+Installed by the bootstrap (`osho-geo@osho-skillz`). GEO audits with no API key, built from files of aaron-marketing-skills (Apache-2.0), geo-seo-claude and ayrank-skills (MIT), copied with attribution in `plugins/osho-geo/NOTICE`. Scripts are standard-library Python, in `skills/geo-audit/scripts/`.
+
+| Component | Type | What it does |
+|---|---|---|
+| `geo-audit` | Skill | GEO audit of URLs or a site sampled by page type: collects page and domain facts, one `geo-page-auditor` agent per page, scores, domain authority (findings, or a CITE score with an Ahrefs or Semrush connector, untested), citation test with Claude's web search, French report in `osho-geo/audit-<domain>-<date>/` (HTML published as a private artifact, PDF). Self-test: `bash skills/geo-audit/scripts/test_skill.sh` |
+| `geo-page-auditor` | Agent | Judges one page on the 80 CORE-EEAT criteria (Opus, no network), each with evidence from the page; writes `run.json` (aaron audit-run format) and `findings.json` (French findings with a concrete fix) |
+| `sample.py` | Script | Sitemap → sample by page type, with the time for the sample and for the whole site; self-test: `python3 skills/geo-audit/scripts/test_sample.py` |
+| `collect.py` | Script | `page`: HTML and script facts of one page (on-page tags, JSON-LD, answer-first layout, citability, server-rendering hint) → `page.json`; `domain`: AI bots in robots.txt, llms.txt, Wikidata → `domain.json`; self-test: `python3 skills/geo-audit/scripts/test_collect.py` |
+| `citability.py` | Script | Citability of each passage, a heuristic shown apart from the score, with French patterns; self-test: `python3 skills/geo-audit/scripts/test_citability.py` |
+| `check_page.py` | Script | Answer-first layout: words before the first H2, FAQPage, tables; self-test: `python3 skills/geo-audit/scripts/test_check_page.py` |
+| `score.py` | Script | `page`: aaron's calculator, with criteria nothing could observe left out and the coverage shown; `global`: mean of the page scores; self-test: `python3 skills/geo-audit/scripts/test_score.py` |
+| `render.py` | Script | `report.json` → `rapport.html` in the geo-seo-claude style, and `rapport.pdf` through headless Chrome; self-test: `python3 skills/geo-audit/scripts/test_render.py` |
+| `aaron/` | Scripts | aaron's connectors (`onpage`, `schema_lint`, `robots`, `sitemap`, `kg`) and `rubric-score.py`; self-test: `python3 skills/geo-audit/scripts/test_vendor.py` |
+
 ## Adding a skill
 
 1. Create `plugins/<plugin>/skills/<skill-name>/SKILL.md` with `name` and `description` frontmatter ([Agent Skills format](https://code.claude.com/docs/en/skills)).

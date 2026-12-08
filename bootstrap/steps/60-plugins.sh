@@ -14,6 +14,7 @@ PLUGINS=(
   osho-core@osho-skillz
   osho-whats-up@osho-skillz
   osho-mantis@osho-skillz
+  osho-geo@osho-skillz
   ponytail@ponytail
   i-have-adhd@i-have-adhd
   superpowers@claude-plugins-official
