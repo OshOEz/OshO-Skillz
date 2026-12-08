@@ -1,0 +1,10 @@
+{
+  "name": "osho-geo",
+  "version": "0.1.0",
+  "description": "GEO audit (visibility in AI answers) from Claude Code, no API key: standard-library scripts for on-page signals, robots.txt and AI bots, sitemap, schema.org lint, knowledge graph and rubric scoring, with a French report.",
+  "author": {
+    "name": "OshOEz"
+  },
+  "repository": "https://github.com/OshOEz/OshO-Skillz",
+  "license": "MIT"
+}
