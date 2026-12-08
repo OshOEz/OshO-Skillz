@@ -167,6 +167,20 @@ def test_failed_page_listed():
     assert "HTTP 404" in row, row
 
 
+def test_thin_score_says_why():
+    out = render.render(report(), CSS)
+    page = section(out, "Page : " + URL)
+    assert "Note non calculée" in page and "Expérience (Exp) : 1 sur 10" in page and "Autorité (A) : 1 sur 10" in page, page
+    row = [tr for tr in re.findall(r"<tr>.*?</tr>", section(out, "Pages auditées"), re.S) if ">%s<" % URL in tr][0]
+    assert "note non calculée" in row and "Autorité (A)" in row, row
+    r = report()
+    r["pages"][0]["score"].update(thin_dimensions=[], not_measured=["X%02d" % n for n in range(41)])
+    page = section(render.render(r, CSS), "Page : " + URL)
+    assert "Note non calculée" in page and "41 critères non mesurés" in page, page
+    contact = section(out, "Page : https://exemple.fr/contact")
+    assert "Page non notée : type de page hors grille" in contact and "non calculée" not in contact, contact
+
+
 def test_missing_sections_render_non_mesure():
     r = report()
     for key in ("citation_test", "actions", "authority", "domain_facts", "limits", "summary"):

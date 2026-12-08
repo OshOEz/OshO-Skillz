@@ -44,7 +44,12 @@ REF = skills/geo-audit/references (relative to this plugin).
    License:    MIT, Copyright (c) 2026 Zubair Trabzada
    Commit:     989cae0
 
-   Files taken, unchanged: none yet.
+   Files taken, unchanged:
+     schema/*.json                       -> REF/schema/*.json
+       article-author, local-business, organization, product-ecommerce,
+       software-saas, website-searchaction: JSON-LD templates for the
+       fix_code of findings.
+
    Files taken, modified:
      scripts/citability_scorer.py        -> S/citability.py
        Standard library only (html.parser instead of requests/bs4/lxml);
@@ -92,13 +97,6 @@ REF = skills/geo-audit/references (relative to this plugin).
      skills/ayrank-ai-crawler-check/SKILL.md (bot table) -> REF/ai-bots.md
        Only the bot table and its two notes; "Checked by" column (AY Rank
        API) dropped, ChatGPT-User row added.
-
-
-==> PENDING: files later tasks will take (each task moves its lines above
-    when it copies the file, and deletes them here) <==
-
-   geo-seo-claude 989cae0:
-     schema/*.json
 
 
 MIT License text (geo-seo-claude, ayrank-skills; same terms, the copyright

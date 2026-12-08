@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified for osho-geo: built from geo-seo-claude templates/geo-report-template.html (MIT, see NOTICE); no pandoc, the HTML is built here with the template's ids and classes; French text; inline script reads French severities, keeps code blocks dark, has no "$" in its regex.
+# Modified for osho-geo: built from geo-seo-claude templates/geo-report-template.html (MIT, see NOTICE); no pandoc, the HTML is built here with the template's ids and classes; French text; inline script reads French severities, keeps code blocks dark, has no "$" in its regex; a page set aside by score.py says why.
 """Renders report.json as one self-contained HTML report in the geo-seo-claude style, and a PDF through headless Chrome.
 
 Usage:
@@ -149,6 +149,22 @@ def unjudged_reason(page):
     return "page non jugée"
 
 
+def why_no_score(score):
+    """Why score.py set the score aside (its MAX_UNKNOWN and thin-dimension guards), in French."""
+    by_dim = (score.get("coverage") or {}).get("by_dimension") or {}
+    thin = ["%s (%s) : %s sur %s" % (DIMENSIONS.get(k, k), k, by_dim.get(k, {}).get("scored", "?"),
+                                    by_dim.get(k, {}).get("total", "?")) for k in score.get("thin_dimensions") or []]
+    unknown = len(score.get("not_measured") or [])
+    reasons = []
+    if thin:
+        reasons.append("moins de la moitié des critères observés dans les dimensions %s" % ", ".join(thin))
+    if unknown > 40:
+        reasons.append("%d critères non mesurés, plus de 40" % unknown)
+    if not reasons:
+        return "trop de critères non mesurés pour noter"
+    return "note non calculée : " + " ; ".join(reasons)
+
+
 def remark(page):
     errors = (page.get("facts") or {}).get("errors") or []
     if errors:
@@ -161,7 +177,7 @@ def remark(page):
     if score.get("capped"):
         return "note plafonnée à 59 (critère bloquant %s)" % e(", ".join(score.get("vetoes") or []))
     if score.get("score") is None:
-        return "trop de critères non mesurés pour noter"
+        return e(why_no_score(score))
     return ""
 
 
@@ -278,7 +294,8 @@ def page_section(page):
         out += (" Note : <strong>Bloquant</strong>, deux critères bloquants ou plus échouent (%s), la note n'est "
                 "pas attribuée. Évalué sur %s.</p>" % (e(", ".join(score.get("vetoes") or [])), e(coverage(score))))
     elif score.get("score") is None:
-        out += " Note non attribuée : trop de critères non mesurés (%s).</p>" % e(coverage(score))
+        why = why_no_score(score)
+        out += " %s (%s).</p>" % (e(why[:1].upper() + why[1:]), e(coverage(score)))
     else:
         out += " Note : <strong>%d/100</strong>, sur %s.</p>" % (score["score"], e(coverage(score)))
         if score.get("capped"):
