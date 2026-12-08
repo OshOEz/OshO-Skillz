@@ -86,6 +86,17 @@ def test_no_study_attribution_in_source():
         assert name not in source, name
 
 
+def test_page_chrome_not_counted():
+    words = " ".join(["mot"] * 30)
+    html = ("<html><body><header><p>En-tête %s</p></header><nav><ul><li>Menu %s</li></ul></nav>"
+            "<main><h2>Isolation</h2><p>Contenu %s</p></main><aside><p>Encadré %s</p></aside>"
+            '<div role="dialog"><p>Cookies %s</p></div><footer><p>Pied %s</p></footer></body></html>'
+            % ((words,) * 6))
+    blocks = analyze_html(html)["blocks"]
+    assert [b["heading"] for b in blocks] == ["Isolation"], blocks
+    assert blocks[0]["word_count"] == 31 and blocks[0]["preview"].startswith("Contenu"), blocks[0]
+
+
 def test_ssr_hint_client():
     hint = ssr_hint('<html><body><div id="root"></div><script>x()</script></body></html>')
     assert hint == {"hint": "client", "roots": [{"id": "root", "text_length": 0}]}, hint

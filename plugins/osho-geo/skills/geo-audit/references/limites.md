@@ -14,6 +14,10 @@ Ce que l'audit mesure, juge et ne mesure pas. La section « Méthode et limites 
 - Les 80 critères CORE-EEAT de chaque page de type accueil, service, article ou autre, avec une citation de la page comme preuve.
 - Les constats d'autorité tirés de `domain.json` quand aucun connecteur n'est branché.
 
+## Critères non conditionnels
+
+Le catalogue ne rend conditionnels que certains critères. D'autres, pensés pour des articles (T09 avis authentiques, Ept05 méthode reproductible, E09 synthèse, R05 méthode documentée…), restent comptés sur des pages utilitaires (simulateur, formulaire, page de service) et tirent leur note vers le bas. Le catalogue reste tel quel : l'auditeur note `fail` avec la preuve de l'absence, pas `na`.
+
 ## Lignes de `limits`, selon le cas
 
 Toujours :
@@ -27,6 +31,7 @@ Selon l'audit :
 - Sans connecteur : « Autorité du domaine non notée : aucun connecteur Ahrefs ou Semrush. Les liens entrants et le trafic ne sont pas mesurés. »
 - Avec connecteur : « Autorité du domaine : partie de l'audit non testée à ce jour avec un compte <outil>. »
 - Page non jugée parce que rendue dans le navigateur : « <url> : contenu absent du HTML servi, page non notée. »
+- Page utilitaire notée avec des critères pensés pour des articles en échec : « <url> : certains critères pensés pour des articles (T09, Ept05, E09, R05…) sont comptés sur cette page utilitaire et tirent sa note vers le bas. »
 - Page dont la note est écartée par `score.py` (`score` à `null`, `thin_dimensions` non vide) : rien à ajouter, la section de la page dit pourquoi.
 - Note refusée par `score.py` (code 1) : « <url> : note non calculée, <message d'erreur en français> ».
 - Test de citation : les lignes de `references/test-citation.md`.

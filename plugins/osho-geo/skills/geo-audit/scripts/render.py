@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified for osho-geo: built from geo-seo-claude templates/geo-report-template.html (MIT, see NOTICE); no pandoc, the HTML is built here with the template's ids and classes; French text; inline script reads French severities, keeps code blocks dark, has no "$" in its regex; a page set aside by score.py says why.
+# Modified for osho-geo: built from geo-seo-claude templates/geo-report-template.html (MIT, see NOTICE); no pandoc, the HTML is built here with the template's ids and classes; French text; inline script reads French severities, keeps code blocks dark, has no "$" in its regex; a page set aside by score.py says why; code blocks wrap; a page typed "autre" shows its profile; the citation test tells an audited page from the domain.
 """Renders report.json as one self-contained HTML report in the geo-seo-claude style, and a PDF through headless Chrome.
 
 Usage:
@@ -14,6 +14,7 @@ import sys
 from datetime import date
 from html import escape
 from pathlib import Path
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 CSS_PATH = HERE.parent / "assets" / "rapport.css"
@@ -26,6 +27,10 @@ DIMENSIONS = {"C": "Contenu", "O": "Organisation", "R": "Recherche et sources", 
 SEVERITIES = ("critique", "élevé", "moyen", "faible")
 PAGE_TYPES = {"accueil": "Accueil", "service": "Service", "article": "Article", "a-propos": "À propos",
               "contact": "Contact", "autre": "Autre"}
+PROFILES = {"landing-page": "Page d'atterrissage", "how-to-guide": "Guide pratique", "comparison": "Comparatif",
+            "blog-post": "Article de blog", "faq-page": "Foire aux questions", "product-review": "Avis sur un produit",
+            "alternative": "Alternative à un concurrent", "best-of": "Sélection des meilleurs",
+            "testimonial": "Témoignage client"}
 BOTS = {"GPTBot": "entraînement des modèles d'OpenAI",
         "OAI-SearchBot": "résultats de recherche de ChatGPT",
         "ChatGPT-User": "page lue quand un utilisateur de ChatGPT la demande",
@@ -128,6 +133,15 @@ def coverage(score):
     return "%s critères sur %s" % (cov["scored"], cov["total"]) if cov else ""
 
 
+def page_type(page):
+    """French type; for "autre", the profile the auditor chose."""
+    kind = page.get("page_type")
+    profile = (page.get("score") or {}).get("profile")
+    if kind == "autre" and profile:
+        return e(PROFILES.get(profile, profile))
+    return e(PAGE_TYPES.get(kind, kind))
+
+
 def page_note(page):
     """Note cell: "68/100", "Bloquant" or "—"."""
     score = page.get("score")
@@ -166,9 +180,13 @@ def why_no_score(score):
 
 
 def remark(page):
+    """What the score says, then the step errors on their own lines."""
     errors = (page.get("facts") or {}).get("errors") or []
-    if errors:
-        return "<br>".join("%s : %s" % (e(x.get("step")), e(x.get("message"))) for x in errors)
+    return "<br>".join([x for x in [score_remark(page)] if x] +
+                       ["%s : %s" % (e(x.get("step")), e(x.get("message"))) for x in errors])
+
+
+def score_remark(page):
     score = page.get("score")
     if score is None:
         return e(unjudged_reason(page))
@@ -215,7 +233,7 @@ def pages_table(report):
     pages = report.get("pages") or []
     if not pages:
         return "<h2>Pages auditées</h2>" + NOT_MEASURED % "aucune page dans le rapport."
-    rows = [[e(p.get("url")), e(PAGE_TYPES.get(p.get("page_type"), p.get("page_type"))), page_note(p),
+    rows = [[e(p.get("url")), page_type(p), page_note(p),
              e(coverage(p.get("score"))), str(len(p.get("findings") or [])), remark(p)] for p in pages]
     g = (report.get("global") or {}).get("score")
     rows.append(["Note globale (moyenne)", "", "%d/100" % g if g is not None else "—", "", "", ""])
@@ -281,13 +299,15 @@ def facts_table(facts):
     if hint in ("client", "server"):
         rows.append(["Rendu du contenu", "dans le navigateur, absent du HTML servi" if hint == "client"
                      else "présent dans le HTML servi"])
+    hosts = list(dict.fromkeys(urlsplit(src).hostname or src for src in facts.get("iframes") or []))
+    if hosts:
+        rows.append(["Contenu dans un cadre externe", "%s — non lu" % e(", ".join(hosts))])
     return "<h4>Faits mesurés</h4>" + table(["Élément", "Relevé"], rows)
 
 
 def page_section(page):
     score = page.get("score")
-    out = "<h2>Page : %s</h2><p>Type : %s." % (
-        e(page.get("url")), e(PAGE_TYPES.get(page.get("page_type"), page.get("page_type"))))
+    out = "<h2>Page : %s</h2><p>Type : %s." % (e(page.get("url")), page_type(page))
     if score is None:
         out += " Page non notée : %s.</p>" % e(unjudged_reason(page))
     elif score.get("blocked"):
@@ -335,11 +355,12 @@ def citation(report):
     out = "<h2>Test de citation</h2>"
     if not questions:
         return out + NOT_MEASURED % "aucune question n'a été posée à un moteur de réponse."
-    cited = sum(1 for q in questions if q.get("cited"))
-    out += "<p>Moteur interrogé : %s. Le domaine figure dans les sources de <strong>%d réponses sur %d</strong>.</p>" % (
-        e(test.get("engine")), cited, len(questions))
-    return out + table(["Question", "Domaine cité", "Sources de la réponse"], [
-        [e(q.get("question")), "oui" if q.get("cited") else "non", "<br>".join(e(s) for s in q.get("sources") or [])]
+    pages = sum(1 for q in questions if q.get("cited") == "page auditée")
+    site = sum(1 for q in questions if q.get("cited") in ("page auditée", "domaine", "sous-domaine"))
+    out += ("<p>Moteur interrogé : %s. <strong>Pages auditées citées : %d sur %d questions ; domaine ou "
+            "sous-domaine : %d</strong>.</p>" % (e(test.get("engine")), pages, len(questions), site))
+    return out + table(["Question", "Cité", "Sources de la réponse"], [
+        [e(q.get("question")), e(q.get("cited")), "<br>".join(e(s) for s in q.get("sources") or [])]
         for q in questions])
 
 

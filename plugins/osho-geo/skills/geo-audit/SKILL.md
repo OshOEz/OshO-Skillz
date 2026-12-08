@@ -36,7 +36,7 @@ Si `$A` existe déjà (audit interrompu le même jour), reprendre : refaire la c
 
 ## 4. Collecte
 
-1. Écrire les URL retenues dans `$A/urls.txt` avec l'outil Write, une par ligne, puis : `python3 "$G/scripts/collect.py" pages "$A/urls.txt" --out "$A/pages"`. Chaque page a son dossier `$A/pages/<slug>/` avec `page.html` et `page.json` (`url`, `page_type`, `ssr.hint`, `errors`…). Le script finit avec le code 0 même quand une page ne répond pas : l'échec est dans `errors`, étape `fetch`. Une URL qui n'est pas en http(s) simple ou qui contient une espace, un guillemet ou un caractère du shell n'est pas lue : étape `url`.
+1. Écrire les URL retenues dans `$A/urls.txt` avec l'outil Write, une par ligne, puis : `python3 "$G/scripts/collect.py" pages "$A/urls.txt" --out "$A/pages"`. Chaque page a son dossier `$A/pages/<slug>/` avec `page.html` et `page.json` (`url`, `page_type`, `ssr.hint`, `errors`…). Le script finit avec le code 0 même quand une page ne répond pas : l'échec est dans `errors`, étape `fetch`. Une URL qui n'est pas en http(s) simple ou qui contient une espace, un guillemet double ou un caractère du shell (`;`, `|`, `$`, accent grave, `<`, `>`) n'est pas lue : étape `url`. `&` (chaîne de requête) et l'apostrophe sont acceptés.
 2. Nom de la marque : le `name` de l'`Organization` dans le JSON-LD de l'accueil, sinon la partie de la balise title de l'accueil qui nomme l'entreprise, sinon le premier mot du domaine. En cas de doute, demander. L'écrire dans `$A/brand.txt` avec l'outil Write.
 3. Une fois : `python3 "$G/scripts/collect.py" domain "https://<hôte>/" --brand-file "$A/brand.txt" --out "$A"` → `$A/domain.json` (robots IA, llms.txt, Wikidata). `<hôte>` est celui que l'utilisateur a tapé.
 
@@ -78,7 +78,7 @@ Juge cette page.
 
 ## 8. Test de citation
 
-Suivre `references/test-citation.md`. Avec l'outil de recherche web : 10 à 20 questions tirées des pages, corrigées par l'utilisateur, posées une par une. Sans cet outil : section « non mesuré ».
+Suivre `references/test-citation.md`. Avec l'outil de recherche web : 10 à 20 questions tirées des pages, **validées par l'utilisateur avant toute recherche**, posées une par une ; garder **toutes** les sources renvoyées par question. Ne pas noter soi-même si le site est cité : `assemble.py` le calcule (`page auditée`, `domaine`, `sous-domaine`, `non`). Sans cet outil : section « non mesuré ».
 
 ## 9. Rapport
 
@@ -89,12 +89,12 @@ Suivre `references/test-citation.md`. Avec l'outil de recherche web : 10 à 20 q
 | `brand`, `domain`, `date` | la marque de l'étape 4, `D`, la date du jour (AAAA-MM-JJ) |
 | `summary` | 2 ou 3 paragraphes en français séparés par une ligne vide : l'état du site, les 3 constats les plus graves, ce qui marche ; aucun chiffre d'étude ni gain promis |
 | `authority` | `{"connector": null, "score": null, "findings": [<constats de l'étape 7>]}` ; avec connecteur, voir `references/connecteurs.md` |
-| `citation_test` | le résultat de l'étape 8 |
+| `citation_test` | le résultat de l'étape 8 : `engine` et `questions` (`question`, `sources`), sans `cited` |
 | `actions` | 5 à 10 actions `{"priority", "title", "pages", "effort"}` : critiques d'abord, puis élevés ; un même correctif sur plusieurs pages = une action ; `effort` en unités concrètes (« 30 min », « 1 jour ») |
 | `limits` | les lignes de `references/limites.md` qui s'appliquent, et celles du test de citation |
 
    Les règles de `references/constats.md` valent aussi pour `summary` et `actions`.
-2. **Assembler** : `python3 "$G/scripts/assemble.py" "$A" --editorial "$A/editorial.json"` → `$A/report.json`. Le script recopie tels quels `page.json`, `score.json` (absent : `null`) et `findings.json` (absent : `[]`) de chaque page, et `domain.json`, et calcule la note globale. Ne jamais recopier ces fichiers à la main. Un fichier illisible apparaît dans les `errors` de la page.
+2. **Assembler** : `python3 "$G/scripts/assemble.py" "$A" --editorial "$A/editorial.json"` → `$A/report.json`. Le script recopie tels quels `page.json`, `score.json` (absent : `null`) et `findings.json` (absent : `[]`) de chaque page, et `domain.json`, calcule la note globale et, pour chaque question du test de citation, `cited` à partir des sources. Ne jamais recopier ces fichiers à la main. Un fichier illisible apparaît dans les `errors` de la page.
 3. **Rendre** : `python3 "$G/scripts/render.py" "$A/report.json" --out "$A" --pdf` → `$A/rapport.html` et `$A/rapport.pdf`. Sans Chrome, le script le dit en une ligne et ne fait que le HTML : dire à l'utilisateur d'imprimer `rapport.html` en PDF depuis son navigateur.
 4. **Publier** `rapport.html` en artefact privé si la session offre un outil de publication d'artefact : l'outil `Artifact` (`file_path` = `$A/rapport.html`), ou à défaut un outil MCP de publication (`publish_files`, le fichier servi en `index.html`, titre « Audit GEO — <domaine> »). Sans outil : le rapport reste en local, le dire.
 5. **Répondre**, 5 lignes au plus : la note globale (ou « non attribuée »), les 3 premières actions, le chemin de `rapport.html`, celui de `rapport.pdf`, le lien de l'artefact s'il existe.

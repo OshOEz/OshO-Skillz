@@ -3,7 +3,8 @@
 
 Usage:
   python3 assemble.py <audit-dir> --editorial <editorial.json>   -> <audit-dir>/report.json
-Facts, scores and findings are copied from the files as they are; the global score is computed here.
+Facts, scores and findings are copied from the files as they are; the global score is computed here, and so is
+"cited" of each citation-test question, from its sources: "page auditée", "domaine", "sous-domaine" or "non".
 editorial.json gives only brand, domain, date, summary, authority, citation_test, actions, limits.
 Standard library only.
 """
@@ -11,6 +12,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urldefrag, urlsplit
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -46,6 +48,34 @@ def page(folder):
             "score": score, "facts": facts, "findings": findings}
 
 
+def _bare(url):
+    return urldefrag(url)[0].rstrip("/")
+
+
+def _host(url):
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:  # a broken source URL is simply not cited
+        return ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def cited(sources, audited, domain):
+    """Best match among the sources: an audited page, the domain (www ignored), a subdomain, or none."""
+    audited = {_bare(u) for u in audited}
+    domain = _host("https://" + domain)
+    levels = ["non"]
+    for src in sources:
+        host = _host(src)
+        if _bare(src) in audited:
+            levels.append("page auditée")
+        elif domain and host == domain:
+            levels.append("domaine")
+        elif domain and host.endswith("." + domain):
+            levels.append("sous-domaine")
+    return min(levels, key=["page auditée", "domaine", "sous-domaine", "non"].index)
+
+
 def build(audit_dir, editorial):
     audit = Path(audit_dir)
     folders = sorted(p for p in (audit / "pages").glob("*") if (p / "page.json").exists())
@@ -55,6 +85,11 @@ def build(audit_dir, editorial):
     report = {key: editorial[key] for key in EDITORIAL if key in editorial}
     report["global"] = aggregate([p["score"] for p in pages if p["score"]])
     report["pages"] = pages
+    test = report.get("citation_test") or {}
+    if test.get("questions"):
+        report["citation_test"] = dict(test, questions=[
+            dict(q, cited=cited(q.get("sources") or [], [p["url"] for p in pages], editorial.get("domain") or ""))
+            for q in test["questions"]])
     report["domain_facts"] = _read(audit / "domain.json", "domain", dict, {}, domain_errors)
     if domain_errors:
         report["domain_facts"]["errors"] = domain_errors

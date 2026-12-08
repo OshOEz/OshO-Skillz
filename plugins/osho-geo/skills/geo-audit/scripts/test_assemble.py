@@ -61,6 +61,23 @@ def test_facts_and_scores_copied():
         assert out[key] == EDITORIAL[key], key
 
 
+def test_citation_level_computed():
+    sources = {"q1": ["https://autre.fr/exemple.fr", "https://exemple.fr#tarifs"],
+               "q2": ["https://www.exemple.fr/blog", "https://app.exemple.fr/x"],
+               "q3": ["https://app.exemple.fr/x", "https://pasexemple.fr/"],
+               "q4": ["https://autre.fr/", "not a url"],
+               "q5": [test_render.URL + "/#prix"]}
+    editorial = dict(EDITORIAL, domain="www.exemple.fr", citation_test={"engine": "Claude (recherche web)", "questions": [
+        {"question": q, "sources": s} for q, s in sources.items()]})
+    with tempfile.TemporaryDirectory() as tmp:
+        audit(tmp)
+        out = assemble.build(tmp, editorial)
+    cited = {q["question"]: q["cited"] for q in out["citation_test"]["questions"]}
+    assert cited == {"q1": "page auditée", "q2": "domaine", "q3": "sous-domaine", "q4": "non",
+                     "q5": "page auditée"}, cited
+    assert out["citation_test"]["questions"][0]["sources"] == sources["q1"]
+
+
 def test_page_without_score_is_null():
     with tempfile.TemporaryDirectory() as tmp:
         audit(tmp)

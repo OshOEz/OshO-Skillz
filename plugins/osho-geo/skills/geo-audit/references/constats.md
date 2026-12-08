@@ -12,7 +12,7 @@ Un constat est un objet de `findings.json` (une liste par page) ou de `authority
 - `evidence` : la preuve. Pour un constat `jugé`, une citation exacte de la page entre « » ; pour un constat `mesuré`, la valeur relevée par le script (champ de `page.json` ou `domain.json`).
 - `evidence_type` : `mesuré` (relevé par un script) ou `jugé` (lu par Claude sur la page), rien d'autre.
 - `fix` : le correctif concret, à faire tel quel : la phrase réécrite, la section à ajouter, la balise à changer. Pas de conseil général (« améliorer la clarté »).
-- `fix_code` : vide, ou un code prêt à coller (JSON-LD dans `<script type="application/ld+json">`, balise HTML).
+- `fix_code` : vide, ou un code prêt à coller : JSON-LD dans `<script type="application/ld+json">`, indenté sur plusieurs lignes ; ou un extrait HTML (balise, tableau, encadré).
 
 ## Gravité
 
@@ -22,6 +22,8 @@ Un constat est un objet de `findings.json` (une liste par page) ou de `authority
 | `élevé` | Un critère `fail` du top GEO (C02, C09, O03, O05, E01, O02) ou d'une dimension pondérée à 20 % ou plus dans le profil ; un robot de recherche IA bloqué. |
 | `moyen` | Les autres critères `fail`, et les `partial` du top GEO. |
 | `faible` | Les autres critères `partial`. |
+
+L'auditeur peut baisser la gravité d'un cran quand le critère est marginal pour l'intention de la page (ex. critères d'expertise sur une page utilitaire), en l'écrivant dans le constat (« gravité baissée d'un cran : … »). Un critère bloquant (veto) en échec reste `critique`.
 
 ## Règles de fond
 
@@ -46,5 +48,7 @@ Dans `references/schema/` (repris de geo-seo-claude) :
 | `product-ecommerce.json` | une fiche produit |
 | `software-saas.json` | un logiciel ou service en ligne |
 | `website-searchaction.json` | le site et son moteur de recherche interne |
+
+Sans modèle pour le type voulu (`FAQPage`, `HowTo`, `BreadcrumbList`…) : écrire le JSON-LD minimal conforme à schema.org (`@context`, `@type`, les propriétés attendues pour ce type).
 
 Remplir chaque champ avec un fait lu sur la page ou dans `page.json` ; retirer tout champ dont la valeur n'est pas connue (prix, note, date de création, `priceRange`…). Ne jamais inventer d'avis, de note ni de coordonnées. Pour une page de service, partir de `organization.json` et décrire le service avec `Service` (`name`, `description`, `provider`, `areaServed`).

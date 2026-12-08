@@ -141,9 +141,10 @@ Each audit writes to `osho-geo/audit-<domain>-<date>/` in the current folder:
 ```
 rapport.html      French client report, published as a private artifact when the session can
 rapport.pdf       the same, printed by headless Chrome (without Chrome: print rapport.html from the browser)
-report.json       everything the report shows
-domain.json       AI bots in robots.txt, llms.txt, Wikidata
-pages/<slug>/     page.html, page.json (script facts), run.json (80 criteria), findings.json, score.json
+report.json       everything the report shows, assembled by assemble.py from the files below and editorial.json
+editorial.json    the parts Claude writes: summary, action plan, citation test questions and sources, limits
+domain.json       AI bots in robots.txt, llms.txt, Wikidata (collect.py domain)
+pages/<slug>/     page.html, page.json (script facts, collect.py pages), run.json (80 criteria), findings.json, score.json
 ```
 
 Audited URLs go nowhere but the audited site, except the brand name to Wikidata, the domain to a connector you chose, and the report to your private artifact. The folder holds a client's pages and findings: keep it out of public repos.

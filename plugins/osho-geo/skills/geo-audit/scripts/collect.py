@@ -7,7 +7,7 @@ Usage:
   python3 collect.py domain <url> --brand <name> --out <dir> -> <dir>/domain.json
   python3 collect.py domain <url> --brand-file <file> --out <dir>
 Exit 0 even when a fetch fails: the failure goes into "status" and "errors". A URL that is not plain
-http(s) or holds a space, a quote or a shell character is not fetched: "errors" says why. Standard library only.
+http(s) or holds a space, a double quote or a shell character is not fetched: "errors" says why. Standard library only.
 """
 import argparse
 import hashlib
@@ -18,7 +18,8 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlsplit
+from html import unescape
+from urllib.parse import urljoin, urlsplit
 
 HERE = Path(__file__).resolve().parent
 AARON = HERE / "aaron"
@@ -43,7 +44,8 @@ http_get = onpage._http.get
 
 LANG = re.compile(r"<html\b[^>]*?\blang\s*=\s*[\"']?([a-zA-Z]{2,3})", re.I)
 CHARSET = re.compile(r"charset=[\"']?([\w-]+)", re.I)
-UNSAFE = re.compile(r"[\s'\"$`;|&<>\\]")
+UNSAFE = re.compile(r"[\s\"$`;|<>\\]")  # no shell sees a URL any more: & and ' are allowed
+IFRAME_SRC = re.compile(r"<iframe\b[^>]*?\ssrc\s*=\s*(?:\"([^\"]*)\"|'([^']*)'|([^\s>]+))", re.I)
 STEPS = (
     ("onpage", lambda html, url: onpage.analyze(html, {"mode": "url", "final_url": url})),
     ("schema", lambda html, url: schema_lint.lint_html(html, source=url)),
@@ -60,6 +62,7 @@ def _error(step, exc):
 def _empty(url):
     facts = {"url": url, "page_type": sample.classify(url), "lang": ""}
     facts.update({key: {} for key, _ in STEPS})
+    facts["iframes"] = []
     facts["errors"] = []
     return facts
 
@@ -69,6 +72,12 @@ def page_facts(html, url):
     facts = _empty(url)
     lang = LANG.search(html[:20000])  # the <html> tag sits at the top
     facts["lang"] = lang.group(1).lower() if lang else ""
+    # Main content drawn in a frame is not in this HTML: the report says so.
+    srcs = (unescape("".join(m.groups(""))).strip() for m in IFRAME_SRC.finditer(html))
+    try:
+        facts["iframes"] = [urljoin(url, src) for src in srcs if src]
+    except ValueError as exc:  # e.g. a broken IPv6 bracket in a src
+        facts["errors"].append(_error("iframes", exc))
     for key, step in STEPS:
         try:
             facts[key] = step(html, url)
@@ -107,7 +116,7 @@ def unsafe(url):
     if parts.scheme not in ("http", "https") or not host:
         return "not a plain http(s) URL"
     if UNSAFE.search(url):
-        return "URL holds a space, quote or shell character"
+        return "URL holds a space, double quote or shell character"
     return None
 
 

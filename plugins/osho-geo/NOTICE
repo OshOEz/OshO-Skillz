@@ -61,8 +61,9 @@ REF = skills/geo-audit/references (relative to this plugin).
        Block extraction: only top-level h1-h4/p/ul/ol/table are scored
        (upstream also scored nested ones, so a <p> inside <li>/<td>
        counted twice); inline text is joined with spaces (upstream
-       get_text(strip=True) glued words across inline tags); noscript
-       and template are skipped.
+       get_text(strip=True) glued words across inline tags); noscript,
+       template and role="dialog" elements (cookie banners, modals) are
+       skipped.
      scripts/fetch_page.py (SSR detection, lines 139-196) -> S/citability.py
        Rewritten as ssr_hint(html): exact root ids app, root, __next,
        __nuxt; "client" when a root holds under 200 characters of text and
@@ -70,7 +71,8 @@ REF = skills/geo-audit/references (relative to this plugin).
      templates/geo-report-style.css      -> skills/geo-audit/assets/rapport.css
        Content kept; a block "osho-geo additions" is appended at the end:
        table.plain keeps an ordinary last row (the upstream rule styles
-       every table's last row as a total).
+       every table's last row as a total); code blocks wrap long lines
+       (white-space: pre-wrap; overflow-wrap: anywhere).
      templates/geo-report-template.html  -> S/render.py
        No pandoc: render.py builds the HTML itself with the template's
        structure, ids and classes (#cover-section, .geo-score-badge,
@@ -80,7 +82,10 @@ REF = skills/geo-audit/references (relative to this plugin).
        severity read from the French word that opens the h3 (critique,
        élevé, moyen, faible), code blocks keep their dark ground, the
        score regex no longer uses "$", page breaks before each page
-       section and the action plan.
+       section and the action plan. A page set aside by score.py says
+       why; a page typed "autre" shows its French profile label; the
+       citation test shows "page auditée", "domaine", "sous-domaine" or
+       "non" per question, with the totals above the table.
 
 
 3. ayrank-skills

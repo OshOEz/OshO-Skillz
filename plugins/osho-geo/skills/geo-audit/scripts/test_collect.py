@@ -12,7 +12,7 @@ import collect  # noqa: E402
 
 FIXTURES = HERE / "fixtures"
 URL = "https://exemple.fr/services/isolation-combles"
-KEYS = {"url", "page_type", "lang", "onpage", "schema", "answer_first", "citability", "ssr", "errors"}
+KEYS = {"url", "page_type", "lang", "onpage", "schema", "answer_first", "citability", "ssr", "iframes", "errors"}
 
 
 def fixture(name, encoding="utf-8"):
@@ -182,8 +182,8 @@ def test_pages_from_file():
 
 def test_hostile_url_rejected():
     hostile = ["https://exemple.fr/$(touch x)", "https://exemple.fr/`touch x`", "https://exemple.fr/a b",
-               "https://exemple.fr/a;b", "https://exemple.fr/a|b", "https://exemple.fr/a&b", "https://exemple.fr/<a>",
-               "https://exemple.fr/a'b", 'https://exemple.fr/a"b', "javascript:alert(1)", "file:///etc/passwd"]
+               "https://exemple.fr/a;b", "https://exemple.fr/a|b", "https://exemple.fr/<a>",
+               'https://exemple.fr/a"b', "javascript:alert(1)", "file:///etc/passwd"]
     calls = []
     with tempfile.TemporaryDirectory() as tmp:
         urls = Path(tmp, "urls.txt")
@@ -196,6 +196,23 @@ def test_hostile_url_rejected():
     assert code == 0 and calls == [], calls
     assert all([e["step"] for e in p["errors"]] == ["url"] and p["onpage"] == {} for p in pages), pages
     assert created == ["pages", "urls.txt"] and not Path("x").exists(), created
+
+
+def test_query_string_and_apostrophe_accepted():
+    for url in ("https://exemple.fr/p?a=1&b=2", "https://exemple.fr/l'atelier"):
+        assert collect.unsafe(url) is None, url
+    for url in ("https://exemple.fr/a;b", "https://exemple.fr/`id`", "https://exemple.fr/$(id)"):
+        assert collect.unsafe(url), url
+
+
+def test_iframes_listed():
+    html = ('<html><body><iframe src="https://app.exemple.fr/contenu"></iframe>'
+            '<iframe title="carte" src="/carte?x=1&amp;y=2"></iframe><iframe src=""></iframe><iframe data-src="/x"></iframe></body></html>')
+    facts = collect.page_facts(html, URL)
+    assert facts["iframes"] == ["https://app.exemple.fr/contenu", "https://exemple.fr/carte?x=1&y=2"], facts["iframes"]
+    assert collect.page_facts(fixture("page-fr.html"), URL)["iframes"] == []
+    broken = collect.page_facts('<iframe src="http://[bad/x"></iframe>', URL)
+    assert broken["iframes"] == [] and [e["step"] for e in broken["errors"]] == ["iframes"], broken
 
 
 def test_cli_domain_brand_file():

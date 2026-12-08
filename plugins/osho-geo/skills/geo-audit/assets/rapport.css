@@ -1,4 +1,4 @@
-/* Modified for osho-geo: block "osho-geo additions" appended at the end (tables without a total row). */
+/* Modified for osho-geo: block "osho-geo additions" appended at the end (tables without a total row, code blocks that wrap). */
 /* =====================================================
    GEO Audit Report — Professional PDF Stylesheet
    Rendered via pandoc → Chrome headless
@@ -430,4 +430,10 @@ table.plain tbody tr:last-child td {
   background: inherit;
   border-top: none;
   border-bottom: 1px solid var(--border);
+}
+
+/* A one-line fix_code (JSON-LD) wraps instead of running off the right edge, on screen and in the PDF. */
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

@@ -65,8 +65,11 @@ def report():
             "llms_txt": {"status": 404, "present": False}, "kg": {}, "errors": []},
         "authority": {"connector": None, "score": None, "findings": []},
         "citation_test": {"engine": "Claude (recherche web)", "questions": [
-            {"question": "Combien coûte l'isolation des combles ?", "cited": True, "sources": ["https://exemple.fr/"]},
-            {"question": "Quelles aides pour isoler ?", "cited": False, "sources": []}]},
+            {"question": "Combien coûte l'isolation des combles ?", "cited": "page auditée",
+             "sources": ["https://exemple.fr/"]},
+            {"question": "Combien de temps dure le chantier ?", "cited": "sous-domaine",
+             "sources": ["https://blog.exemple.fr/chantier"]},
+            {"question": "Quelles aides pour isoler ?", "cited": "non", "sources": []}]},
         "actions": [{"priority": 1, "title": "Ajouter le JSON-LD Service", "pages": [URL], "effort": "1 heure"}],
         "limits": ["Un seul moteur testé."],
     }
@@ -179,6 +182,54 @@ def test_thin_score_says_why():
     assert "Note non calculée" in page and "41 critères non mesurés" in page, page
     contact = section(out, "Page : https://exemple.fr/contact")
     assert "Page non notée : type de page hors grille" in contact and "non calculée" not in contact, contact
+
+
+def test_code_blocks_wrap():
+    out = render.render(report(), CSS)
+    rules = re.findall(r"(?<![\w-])pre\s*\{([^}]*)\}", out)
+    assert any("white-space: pre-wrap" in r and "overflow-wrap: anywhere" in r for r in rules), rules
+
+
+def test_iframe_hosts_in_facts():
+    r = report()
+    r["pages"][0]["facts"]["iframes"] = ["https://app.exemple.fr/a", "https://app.exemple.fr/b",
+                                         "https://cartes.exemple.net/x"]
+    out = render.render(r, CSS)
+    assert ("<td>Contenu dans un cadre externe</td><td>app.exemple.fr, cartes.exemple.net — non lu</td>"
+            in section(out, "Page : " + URL)), section(out, "Page : " + URL)
+    assert "cadre externe" not in section(out, "Page : https://exemple.fr/<")
+
+
+def test_citation_page_or_domain():
+    cit = section(render.render(report(), CSS), "Test de citation")
+    assert "Pages auditées citées : 1 sur 3 questions ; domaine ou sous-domaine : 2" in cit, cit
+    assert "<th>Cité</th>" in cit and "Domaine cité" not in cit, cit
+    cells = re.findall(r"<tr><td>[^<]*</td><td>([^<]*)</td>", cit)
+    assert cells == ["page auditée", "sous-domaine", "non"], cells
+
+
+def test_other_type_shows_profile():
+    r = report()
+    r["pages"][0]["page_type"] = "autre"
+    r["pages"][0]["score"]["profile"] = "how-to-guide"
+    out = render.render(r, CSS)
+    assert "<p>Type : Guide pratique." in section(out, "Page : " + URL)
+    assert "<td>Guide pratique</td>" in section(out, "Pages auditées")
+    r["pages"][0]["score"]["profile"] = "profil-inconnu"
+    assert "<p>Type : profil-inconnu." in section(render.render(r, CSS), "Page : " + URL)
+    r["pages"][0]["score"] = None
+    assert "<p>Type : Autre." in section(render.render(r, CSS), "Page : " + URL)
+    assert all(p in render.PROFILES for p in json.loads(Path(CATALOG).read_text(encoding="utf-8"))
+               ["frameworks"]["CORE-EEAT"]["profiles"]), "every catalog profile has a French label"
+
+
+def test_scored_page_with_step_error_keeps_note():
+    r = report()
+    r["pages"][0]["score"] = score_page(run(T04="fail"), CATALOG)
+    r["pages"][0]["facts"]["errors"] = [{"step": "citability", "message": "RuntimeError: panne"}]
+    row = [tr for tr in re.findall(r"<tr>.*?</tr>", section(render.render(r, CSS), "Pages auditées"), re.S)
+           if ">%s<" % URL in tr][0]
+    assert "59/100" in row and "plafonnée" in row and "citability : RuntimeError: panne" in row, row
 
 
 def test_missing_sections_render_non_mesure():

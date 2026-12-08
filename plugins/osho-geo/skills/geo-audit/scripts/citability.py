@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Modified for osho-geo: standard library only (html.parser instead of requests/bs4), reads HTML instead of fetching a URL, French patterns beside the English ones, paragraphs joined by newlines so the structure bonus is reachable, sentence-opening capitals not counted as proper nouns, SSR hint from fetch_page.py; blocks keep only top-level h1-h4/p/ul/ol/table (nested ones were scored twice), inline text joined with spaces (get_text(strip=True) glued words), noscript/template skipped.
+# Modified for osho-geo: standard library only (html.parser instead of requests/bs4), reads HTML instead of fetching a URL, French patterns beside the English ones, paragraphs joined by newlines so the structure bonus is reachable, sentence-opening capitals not counted as proper nouns, SSR hint from fetch_page.py; blocks keep only top-level h1-h4/p/ul/ol/table (nested ones were scored twice), inline text joined with spaces (get_text(strip=True) glued words), noscript/template and role=dialog elements (cookie banners, modals) skipped.
 """
 Citability Scorer — Analyzes content blocks for AI citation readiness.
 Scores passages based on how likely AI models are to cite them.
@@ -317,19 +317,19 @@ class _Blocks(_Tree):
 
     def __init__(self):
         super().__init__()
-        self.elements, self.skip, self.target = [], 0, None  # target: (tag, depth, chunks)
+        self.elements, self.skip, self.target = [], [], None  # skip: depths of open skipped elements
 
     def opened(self, tag, attrs):
-        if tag in self.SKIP:
-            self.skip += 1
+        if tag in self.SKIP or (attrs.get("role") or "").lower() == "dialog":
+            self.skip.append(len(self.stack))
         elif self.target:
             self.target[2].append(" ")
         elif not self.skip and tag in self.TARGET:
             self.target = (tag, len(self.stack), [])
 
     def closed(self, tag):
-        if tag in self.SKIP:
-            self.skip -= 1
+        while self.skip and len(self.stack) < self.skip[-1]:
+            self.skip.pop()
         if self.target and len(self.stack) < self.target[1]:
             self.flush()
         elif self.target:
