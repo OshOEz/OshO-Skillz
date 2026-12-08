@@ -20,14 +20,21 @@ from html.parser import HTMLParser
 from typing import Optional
 
 PROPER_NOUN = re.compile(r"\b[A-ZÀ-Ý][a-zà-ÿ]+(?:\s+[A-ZÀ-Ý][a-zà-ÿ]+)*\b")
-SENTENCE_START = re.compile(r"(?:^|[.!?\n])\s*$")
+def _opens_sentence(text: str, i: int) -> bool:
+    """True when only whitespace sits between position i and the text start, a newline or . ! ?"""
+    # Walks back over the whitespace only: a regex on text[:i] made long passages quadratic.
+    while i > 0 and text[i - 1].isspace():
+        if text[i - 1] == "\n":
+            return True
+        i -= 1
+    return i == 0 or text[i - 1] in ".!?"
 
 
 def count_proper_nouns(text: str) -> int:
     """Capitalised word runs, minus the capital that only opens a sentence."""
     count = 0
     for m in PROPER_NOUN.finditer(text):
-        if SENTENCE_START.search(text[: m.start()]):
+        if _opens_sentence(text, m.start()):
             count += len(m.group().split()) > 1  # "Selon Paris Match": the run after the opener counts
         else:
             count += 1

@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Collects the facts of one page, or of one domain, into JSON files.
+
+Usage:
+  python3 collect.py page <url> --out <dir>                  -> <dir>/<slug>/page.html and page.json
+  python3 collect.py domain <url> --brand <name> --out <dir> -> <dir>/domain.json
+Exit 0 even when a fetch fails: the failure goes into "status" and "errors". Standard library only.
+"""
+import argparse
+import hashlib
+import importlib.util
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+AARON = HERE / "aaron"
+sys.path.insert(0, str(HERE))
+import check_page  # noqa: E402
+import citability  # noqa: E402
+import sample  # noqa: E402
+
+
+def _vendored(name):
+    # The aaron scripts load their siblings through _loader.py, so they are not a package;
+    # exec the source like _loader does, so no .pyc lands next to them.
+    path = AARON / (name + ".py")
+    module = importlib.util.module_from_spec(importlib.util.spec_from_file_location("geo_" + name, path))
+    exec(compile(path.read_bytes(), str(path), "exec", dont_inherit=True), module.__dict__)
+    return module
+
+
+onpage = _vendored("onpage")
+schema_lint = _vendored("schema_lint")
+http_get = onpage._http.get
+
+LANG = re.compile(r"<html\b[^>]*?\blang\s*=\s*[\"']?([a-zA-Z]{2,3})", re.I)
+CHARSET = re.compile(r"charset=[\"']?([\w-]+)", re.I)
+STEPS = (
+    ("onpage", lambda html, url: onpage.analyze(html, {"mode": "url", "final_url": url})),
+    ("schema", lambda html, url: schema_lint.lint_html(html, source=url)),
+    ("answer_first", lambda html, url: check_page.analyze(html)),
+    ("citability", lambda html, url: citability.analyze_html(html)),
+    ("ssr", lambda html, url: citability.ssr_hint(html)),
+)
+
+
+def _error(step, exc):
+    return {"step": step, "message": "%s: %s" % (type(exc).__name__, exc)}
+
+
+def _empty(url):
+    facts = {"url": url, "page_type": sample.classify(url), "lang": ""}
+    facts.update({key: {} for key, _ in STEPS})
+    facts["errors"] = []
+    return facts
+
+
+def page_facts(html, url):
+    """Facts of one page from its HTML; pure, no network. A failing step lands in "errors"."""
+    facts = _empty(url)
+    lang = LANG.search(html[:20000])  # the <html> tag sits at the top
+    facts["lang"] = lang.group(1).lower() if lang else ""
+    for key, step in STEPS:
+        try:
+            facts[key] = step(html, url)
+        except Exception as exc:  # one broken step must not lose the others
+            facts["errors"].append(_error(key, exc))
+    return facts
+
+
+def slug(url):
+    """Stable ASCII folder name, 80 characters at most; the hash keeps distinct URLs apart."""
+    parts = urlsplit(url)
+    words = re.sub(r"[^a-z0-9]+", "-", (parts.netloc + parts.path).lower()).strip("-")
+    return "%s-%s" % (words[:71].rstrip("-") or "page", hashlib.sha1(url.encode("utf-8")).hexdigest()[:8])
+
+
+def _host(url):
+    host = urlsplit(url).hostname or ""
+    return host[4:] if host.startswith("www.") else host
+
+
+def _decode(body, ctype):
+    charset = CHARSET.search(ctype or "")
+    try:
+        return body.decode(charset.group(1) if charset else "utf-8", "replace")
+    except LookupError:  # unknown charset name
+        return body.decode("utf-8", "replace")
+
+
+def collect_page(url, out, get):
+    r = get(url)
+    ctype = r["headers"].get("Content-Type") or r["headers"].get("content-type") or ""
+    final = r["url"] or url
+    html = _decode(r["body"], ctype) if r["body"] else ""
+    if r["status"] != 200 or r["error"]:
+        problem = r["error"] or "HTTP %s" % r["status"]
+    elif _host(final) != _host(url):
+        problem = "redirected to another domain: %s" % final
+    elif ctype and "html" not in ctype.lower():
+        problem = "not an HTML page: %s" % ctype
+    else:
+        problem = None
+    if problem:
+        facts = _empty(url)
+        facts["errors"].append({"step": "fetch", "message": problem})
+    else:
+        facts = page_facts(html, final)
+        facts["url"] = url
+    facts.update(final_url=final, status=r["status"],
+                 fetched_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    folder = Path(out, slug(url))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "page.html").write_text(html, encoding="utf-8")
+    (folder / "page.json").write_text(json.dumps(facts, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def run_script(script, *args):
+    """Runs a vendored aaron CLI and returns its JSON output (printed even when it exits 2)."""
+    r = subprocess.run([sys.executable, "-B", str(AARON / script), *args],
+                       capture_output=True, text=True, timeout=180)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise RuntimeError("%s exited %s: %s" % (script, r.returncode, r.stderr.strip()[-300:]))
+
+
+def collect_domain(url, brand, out, get, run):
+    parts = urlsplit(url if "://" in url else "https://" + url)
+    origin = "%s://%s" % (parts.scheme, parts.netloc)
+    domain = {"domain": parts.hostname or "", "robots": {}, "llms_txt": {}, "kg": {}, "errors": []}
+
+    def unreachable(step, result):
+        if result.get("status") == 0 and result.get("error"):
+            domain["errors"].append({"step": step, "message": result["error"]})
+
+    try:
+        robots = run("robots.py", origin, "--check-ai-bots")
+        # The note tells training crawlers from search and user-triggered ones.
+        domain["robots"] = {"status": robots.get("status"), "bots": [
+            {"token": b["bot"], "note": b["owner_note"], "allowed": b["allowed"]} for b in robots.get("ai_bots", [])]}
+        unreachable("robots", robots)
+    except Exception as exc:
+        domain["errors"].append(_error("robots", exc))
+    try:
+        r = get(origin + "/llms.txt")
+        ctype = (r["headers"].get("Content-Type") or r["headers"].get("content-type") or "").lower()
+        # A 200 HTML page is a catch-all route, not an llms.txt.
+        domain["llms_txt"] = {"status": r["status"],
+                              "present": r["status"] == 200 and bool(r["body"].strip()) and "html" not in ctype}
+        unreachable("llms_txt", r)
+    except Exception as exc:
+        domain["errors"].append(_error("llms_txt", exc))
+    try:
+        domain["kg"] = run("kg.py", "search", brand, "--lang", "fr")
+        unreachable("kg", domain["kg"])
+    except Exception as exc:
+        domain["errors"].append(_error("kg", exc))
+    Path(out).mkdir(parents=True, exist_ok=True)
+    Path(out, "domain.json").write_text(json.dumps(domain, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def main(argv=None, get=http_get, run=run_script):
+    p = argparse.ArgumentParser(prog="collect.py", description=__doc__.splitlines()[0])
+    sub = p.add_subparsers(dest="cmd", required=True)
+    pp = sub.add_parser("page", help="facts of one page")
+    pp.add_argument("url")
+    pp.add_argument("--out", required=True)
+    dp = sub.add_parser("domain", help="robots.txt AI bots, llms.txt, knowledge graph")
+    dp.add_argument("url")
+    dp.add_argument("--brand", required=True)
+    dp.add_argument("--out", required=True)
+    args = p.parse_args(argv)
+    if args.cmd == "page":
+        collect_page(args.url, args.out, get)
+    else:
+        collect_domain(args.url, args.brand, args.out, get, run)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

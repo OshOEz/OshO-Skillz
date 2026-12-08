@@ -1,0 +1,173 @@
+"""Checks the fact collector: page facts from saved HTML, slugs, and the CLI with a fake network."""
+import json
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import collect  # noqa: E402
+
+FIXTURES = HERE / "fixtures"
+URL = "https://exemple.fr/services/isolation-combles"
+KEYS = {"url", "page_type", "lang", "onpage", "schema", "answer_first", "citability", "ssr", "errors"}
+
+
+def fixture(name, encoding="utf-8"):
+    return (FIXTURES / name).read_text(encoding=encoding, errors="replace")
+
+
+def test_page_facts_keys():
+    facts = collect.page_facts(fixture("page-fr.html"), URL)
+    assert set(facts) == KEYS, set(facts) ^ KEYS
+    assert facts["errors"] == [], facts["errors"]
+    assert facts["url"] == URL and facts["page_type"] == "service", facts
+    assert facts["onpage"]["headings"]["h1_count"] == 1, facts["onpage"]
+    assert facts["answer_first"]["faq_valid"] is True, facts["answer_first"]
+    assert facts["citability"]["blocks"], facts["citability"]
+    assert "FAQPage" in json.dumps(facts["schema"]), facts["schema"]
+    json.dumps(facts)  # page.json must serialize
+
+
+def test_lang_from_html_attr():
+    assert collect.page_facts(fixture("page-fr.html"), URL)["lang"] == "fr"
+    assert collect.page_facts("<html><body>x</body></html>", URL)["lang"] == ""
+
+
+def test_empty_page_does_not_raise():
+    facts = collect.page_facts(fixture("page-vide.html"), "https://exemple.fr/")
+    assert facts["ssr"]["hint"] == "client", facts["ssr"]
+    assert facts["errors"] == [], facts["errors"]
+    assert facts["page_type"] == "accueil", facts
+
+
+def test_latin1_does_not_raise():
+    for encoding in ("latin-1", "utf-8"):
+        facts = collect.page_facts(fixture("page-latin1.html", encoding), "https://exemple.fr/contact")
+        assert isinstance(facts, dict) and facts["errors"] == [], facts["errors"]
+
+
+def test_step_failure_is_recorded():
+    def boom(html):
+        raise RuntimeError("panne simulée")
+    real = collect.citability.analyze_html
+    collect.citability.analyze_html = boom
+    try:
+        facts = collect.page_facts(fixture("page-fr.html"), URL)
+    finally:
+        collect.citability.analyze_html = real
+    assert set(facts) == KEYS, facts
+    assert facts["errors"] == [{"step": "citability", "message": "RuntimeError: panne simulée"}], facts["errors"]
+    assert facts["citability"] == {} and facts["onpage"], facts
+
+
+def test_slug_stable_and_safe():
+    urls = [URL, "https://exemple.fr/", "https://exemple.fr/a/../b?x=1 2", "https://exemple.fr/é" + "x" * 300,
+            "https://exemple.fr/a/b", "https://exemple.fr/a-b"]
+    slugs = [collect.slug(u) for u in urls]
+    assert slugs == [collect.slug(u) for u in urls]
+    assert len(set(slugs)) == len(slugs), slugs
+    for s in slugs:
+        assert s and len(s) <= 80 and s.isascii(), s
+        assert "/" not in s and ".." not in s and " " not in s, s
+
+
+def test_huge_page():
+    para = "<p>" + "Le prix moyen est de 25 euros par mètre carré en 2024. " * 20 + "</p>"
+    html = "<html lang='fr'><body><h1>Titre</h1>" + "<h2>Partie</h2>" + para * (5_000_000 // len(para)) + "</body></html>"
+    start = time.monotonic()
+    facts = collect.page_facts(html, URL)
+    took = time.monotonic() - start
+    assert took < 20, took
+    assert facts["errors"] == [], facts["errors"]
+
+
+def fake_get(status=200, final=URL, body=None, ctype="text/html; charset=utf-8", error=None):
+    def get(url, **kw):
+        data = fixture("page-fr.html").encode("utf-8") if body is None else body
+        return {"status": status, "url": final, "headers": {"Content-Type": ctype}, "body": data, "error": error}
+    return get
+
+
+def run_page(get):
+    with tempfile.TemporaryDirectory() as tmp:
+        code = collect.main(["page", URL, "--out", tmp], get=get)
+        folder = Path(tmp, collect.slug(URL))
+        page = json.loads((folder / "page.json").read_text(encoding="utf-8"))
+        html = (folder / "page.html").read_text(encoding="utf-8")
+    assert code == 0, code
+    return page, html
+
+
+def test_cli_page_ok():
+    page, html = run_page(fake_get())
+    assert KEYS | {"final_url", "status", "fetched_at"} == set(page), set(page)
+    assert page["status"] == 200 and page["errors"] == [] and page["onpage"], page
+    assert "Isolation des combles" in html
+
+
+def test_cli_page_latin1_charset():
+    body = (FIXTURES / "page-latin1.html").read_bytes()
+    page, html = run_page(fake_get(body=body, ctype="text/html; charset=ISO-8859-1"))
+    assert "Café du marché" in html and page["onpage"]["title"].startswith("Café"), page["onpage"]
+
+
+def test_cli_page_failures_recorded():
+    cases = [fake_get(status=404, body=b"", error="HTTP 404"),
+             fake_get(status=0, body=b"", error="timed out"),
+             fake_get(final="https://autre-domaine.fr/"),
+             fake_get(ctype="application/pdf")]
+    for get in cases:
+        page, _ = run_page(get)
+        assert KEYS | {"final_url", "status", "fetched_at"} == set(page), set(page)
+        assert [e["step"] for e in page["errors"]] == ["fetch"], page["errors"]
+        assert page["onpage"] == {} and page["citability"] == {}, page
+
+
+def test_cli_domain():
+    robots = {"status": 200, "error": None, "ai_bots": [
+        {"bot": "GPTBot", "owner_note": "OpenAI — model training crawler", "allowed": False},
+        {"bot": "OAI-SearchBot", "owner_note": "OpenAI — ChatGPT search results crawler", "allowed": True}]}
+    kg = {"query": "Atelier Exemple", "status": 200, "error": None, "candidates": [], "count": 0}
+
+    def run(script, *args):
+        return {"robots.py": robots, "kg.py": kg}[script]
+    with tempfile.TemporaryDirectory() as tmp:
+        code = collect.main(["domain", "https://www.exemple.fr/x", "--brand", "Atelier Exemple", "--out", tmp],
+                            get=fake_get(status=200, body=b"# Exemple\n", ctype="text/plain"), run=run)
+        domain = json.loads(Path(tmp, "domain.json").read_text(encoding="utf-8"))
+    assert code == 0
+    assert domain["domain"] == "www.exemple.fr", domain
+    assert domain["robots"] == {"status": 200, "bots": [
+        {"token": "GPTBot", "note": "OpenAI — model training crawler", "allowed": False},
+        {"token": "OAI-SearchBot", "note": "OpenAI — ChatGPT search results crawler", "allowed": True}]}, domain
+    assert domain["llms_txt"] == {"status": 200, "present": True}, domain
+    assert domain["kg"] == kg and domain["errors"] == [], domain
+
+
+def test_cli_domain_network_down():
+    def run(script, *args):
+        return {"status": 0, "error": "timed out"}
+    with tempfile.TemporaryDirectory() as tmp:
+        code = collect.main(["domain", "https://exemple.fr", "--brand", "X", "--out", tmp],
+                            get=fake_get(status=0, body=b"", error="timed out"), run=run)
+        domain = json.loads(Path(tmp, "domain.json").read_text(encoding="utf-8"))
+    assert code == 0
+    assert domain["llms_txt"] == {"status": 0, "present": False}, domain
+    assert {e["step"] for e in domain["errors"]} == {"robots", "llms_txt", "kg"}, domain["errors"]
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
+    failed = 0
+    for test in tests:
+        try:
+            test()
+        except Exception as exc:  # report every failing test, then exit non-zero
+            failed += 1
+            print("FAIL %s: %r" % (test.__name__, exc))
+    if failed:
+        sys.exit(1)
+    print("OK")
