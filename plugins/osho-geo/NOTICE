@@ -62,6 +62,20 @@ REF = skills/geo-audit/references (relative to this plugin).
        Rewritten as ssr_hint(html): exact root ids app, root, __next,
        __nuxt; "client" when a root holds under 200 characters of text and
        the rest of the body under 200.
+     templates/geo-report-style.css      -> skills/geo-audit/assets/rapport.css
+       Content kept; a block "osho-geo additions" is appended at the end:
+       table.plain keeps an ordinary last row (the upstream rule styles
+       every table's last row as a total).
+     templates/geo-report-template.html  -> S/render.py
+       No pandoc: render.py builds the HTML itself with the template's
+       structure, ids and classes (#cover-section, .geo-score-badge,
+       .cover-meta-grid, #content). Text in French; the stylesheet is
+       inlined in a <style> tag; footer "Audit GEO" and "Page n sur N"
+       without the brand name; meta claude:search added. Inline script:
+       severity read from the French word that opens the h3 (critique,
+       élevé, moyen, faible), code blocks keep their dark ground, the
+       score regex no longer uses "$", page breaks before each page
+       section and the action plan.
 
 
 3. ayrank-skills
@@ -84,8 +98,6 @@ REF = skills/geo-audit/references (relative to this plugin).
     when it copies the file, and deletes them here) <==
 
    geo-seo-claude 989cae0:
-     templates/geo-report-style.css
-     templates/geo-report-template.html
      schema/*.json
 
 
