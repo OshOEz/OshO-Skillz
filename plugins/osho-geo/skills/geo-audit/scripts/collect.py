@@ -3,8 +3,11 @@
 
 Usage:
   python3 collect.py page <url> --out <dir>                  -> <dir>/<slug>/page.html and page.json
+  python3 collect.py pages <urls-file> --out <dir>           -> the same for each URL of the file, one per line
   python3 collect.py domain <url> --brand <name> --out <dir> -> <dir>/domain.json
-Exit 0 even when a fetch fails: the failure goes into "status" and "errors". Standard library only.
+  python3 collect.py domain <url> --brand-file <file> --out <dir>
+Exit 0 even when a fetch fails: the failure goes into "status" and "errors". A URL that is not plain
+http(s) or holds a space, a quote or a shell character is not fetched: "errors" says why. Standard library only.
 """
 import argparse
 import hashlib
@@ -40,6 +43,7 @@ http_get = onpage._http.get
 
 LANG = re.compile(r"<html\b[^>]*?\blang\s*=\s*[\"']?([a-zA-Z]{2,3})", re.I)
 CHARSET = re.compile(r"charset=[\"']?([\w-]+)", re.I)
+UNSAFE = re.compile(r"[\s'\"$`;|&<>\\]")
 STEPS = (
     ("onpage", lambda html, url: onpage.analyze(html, {"mode": "url", "final_url": url})),
     ("schema", lambda html, url: schema_lint.lint_html(html, source=url)),
@@ -93,7 +97,35 @@ def _decode(body, ctype):
         return body.decode("utf-8", "replace")
 
 
+def unsafe(url):
+    """Why a URL is refused before any fetch, or None: URLs come from the audited site (sitemap)."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:  # e.g. a broken IPv6 bracket
+        return "not a plain http(s) URL"
+    if parts.scheme not in ("http", "https") or not host:
+        return "not a plain http(s) URL"
+    if UNSAFE.search(url):
+        return "URL holds a space, quote or shell character"
+    return None
+
+
+def _save(url, out, html, facts):
+    folder = Path(out, slug(url))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "page.html").write_text(html, encoding="utf-8")
+    (folder / "page.json").write_text(json.dumps(facts, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def collect_page(url, out, get):
+    problem = unsafe(url)
+    if problem:
+        facts = _empty(url)
+        facts["errors"].append({"step": "url", "message": problem})
+        facts.update(final_url="", status=0, fetched_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+        _save(url, out, "", facts)
+        return
     r = get(url)
     ctype = r["headers"].get("Content-Type") or r["headers"].get("content-type") or ""
     final = r["url"] or url
@@ -114,10 +146,7 @@ def collect_page(url, out, get):
         facts["url"] = url
     facts.update(final_url=final, status=r["status"],
                  fetched_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
-    folder = Path(out, slug(url))
-    folder.mkdir(parents=True, exist_ok=True)
-    (folder / "page.html").write_text(html, encoding="utf-8")
-    (folder / "page.json").write_text(json.dumps(facts, indent=2, ensure_ascii=False), encoding="utf-8")
+    _save(url, out, html, facts)
 
 
 def run_script(script, *args):
@@ -171,15 +200,25 @@ def main(argv=None, get=http_get, run=run_script):
     pp = sub.add_parser("page", help="facts of one page")
     pp.add_argument("url")
     pp.add_argument("--out", required=True)
+    ps = sub.add_parser("pages", help="facts of each page listed in a file, one URL per line")
+    ps.add_argument("urls_file", metavar="urls-file")
+    ps.add_argument("--out", required=True)
     dp = sub.add_parser("domain", help="robots.txt AI bots, llms.txt, knowledge graph")
     dp.add_argument("url")
-    dp.add_argument("--brand", required=True)
+    brand = dp.add_mutually_exclusive_group(required=True)
+    brand.add_argument("--brand")
+    brand.add_argument("--brand-file", help="file holding the brand name, so it never goes on a command line")
     dp.add_argument("--out", required=True)
     args = p.parse_args(argv)
     if args.cmd == "page":
         collect_page(args.url, args.out, get)
+    elif args.cmd == "pages":
+        for line in Path(args.urls_file).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                collect_page(line.strip(), args.out, get)
     else:
-        collect_domain(args.url, args.brand, args.out, get, run)
+        name = args.brand if args.brand is not None else Path(args.brand_file).read_text(encoding="utf-8").strip()
+        collect_domain(args.url, name, args.out, get, run)
     return 0
 
 

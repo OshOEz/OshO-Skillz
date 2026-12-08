@@ -24,6 +24,13 @@ def score_page(run, catalog_path):
     catalog = json.loads(Path(catalog_path).read_text(encoding="utf-8"))
     framework = catalog["frameworks"][run["framework"]]
     items = run["items"]
+    # The calculator reads an omitted criterion as unknown; here it would pass as a thin page, so refuse it.
+    listed = {i.get("id") for i in items}
+    expected = [dim["item_prefix"] + str(n).zfill(dim.get("id_width", 1))
+                for dim in framework["dimensions"].values() for n in range(1, dim["item_count"] + 1)]
+    missing = [i for i in expected if i not in listed]
+    if missing:
+        raise ValueError("missing criteria: %s" % ", ".join(missing))
     not_measured = sorted(i["id"] for i in items if i.get("state") == "unknown")
     vetoes_unknown = [i for i in not_measured if i in framework["veto_items"]]
     if vetoes_unknown:

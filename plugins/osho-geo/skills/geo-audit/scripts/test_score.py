@@ -71,6 +71,24 @@ def test_veto_cannot_be_not_measured():
         raise AssertionError("an unknown veto item must be refused")
 
 
+def test_missing_criterion_is_an_error():
+    run = base_run()
+    run["items"] = [i for i in run["items"] if i["id"] not in ("C05", "T10")]
+    try:
+        score_page(run, CATALOG)
+    except ValueError as exc:
+        assert str(exc) == "missing criteria: C05, T10", exc
+    else:
+        raise AssertionError("a run without every criterion must be refused")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp, "run.json")
+        path.write_text(json.dumps(run), encoding="utf-8")
+        done = subprocess.run([sys.executable, "-B", str(HERE / "score.py"), "page", str(path)],
+                              capture_output=True, text=True, timeout=60)
+    assert done.returncode != 0 and "error: missing criteria: C05, T10" in done.stderr, done
+    assert done.stdout == "", done.stdout
+
+
 def test_too_little_coverage():
     ids = ["%s%02d" % (d, n) for d in DIMENSIONS for n in range(1, 11)]
     unknown = [i for i in ids if i not in VETOES][:41]

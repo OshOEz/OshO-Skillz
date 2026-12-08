@@ -1,6 +1,6 @@
 # Méthode et limites
 
-Ce que l'audit mesure, juge et ne mesure pas. La section « Méthode et limites » du rapport reprend la méthode d'elle-même ; ce fichier donne les lignes à mettre dans `limits` de `report.json`.
+Ce que l'audit mesure, juge et ne mesure pas. La section « Méthode et limites » du rapport reprend la méthode d'elle-même ; ce fichier donne les lignes à mettre dans `limits` d'`editorial.json`.
 
 ## Mesuré par script
 

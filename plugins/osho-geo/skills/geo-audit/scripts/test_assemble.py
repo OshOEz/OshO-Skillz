@@ -1,0 +1,101 @@
+"""Checks report.json assembly: facts and scores copied as they are, missing or broken files, render runs."""
+import contextlib
+import io
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import assemble  # noqa: E402
+import render  # noqa: E402
+import test_render  # noqa: E402
+
+CSS = (HERE.parent / "assets" / "rapport.css").read_text(encoding="utf-8")
+EDITORIAL = {"brand": "Atelier Exemple", "domain": "exemple.fr", "date": "2026-12-08", "summary": "Synthèse.",
+             "authority": {"connector": None, "score": None, "findings": []},
+             "citation_test": {"engine": "", "questions": []}, "actions": [], "limits": ["Un seul moteur."],
+             "pages": "must be ignored", "global": "must be ignored"}
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False), encoding="utf-8")
+
+
+def audit(tmp):
+    """Three pages: scored service, unscored contact, home with a broken findings.json."""
+    report = test_render.report()
+    service, home, contact = report["pages"]
+    pages = Path(tmp, "pages")
+    write(pages / "a" / "page.json", dict(service["facts"], url=service["url"], page_type="service"))
+    write(pages / "a" / "score.json", test_render.SCORED)
+    write(pages / "a" / "findings.json", service["findings"])
+    write(pages / "b" / "page.json", dict(contact["facts"], url=contact["url"], page_type="contact"))
+    write(pages / "c" / "page.json", dict(home["facts"], url=home["url"], page_type="accueil"))
+    write(pages / "c" / "score.json", test_render.BLOCKED)
+    write(pages / "c" / "findings.json", "[{\"id\": \"C01\",")
+    write(Path(tmp, "domain.json"), report["domain_facts"])
+    return report
+
+
+def by_url(report):
+    return {p["url"]: p for p in report["pages"]}
+
+
+def test_facts_and_scores_copied():
+    with tempfile.TemporaryDirectory() as tmp:
+        src = audit(tmp)
+        out = assemble.build(tmp, EDITORIAL)
+        page_a = json.loads(Path(tmp, "pages", "a", "page.json").read_text(encoding="utf-8"))
+    pages = by_url(out)
+    service = pages[test_render.URL]
+    assert service["facts"] == page_a and service["score"] == test_render.SCORED, service
+    assert service["findings"] == src["pages"][0]["findings"] and service["page_type"] == "service"
+    assert out["domain_facts"] == src["domain_facts"]
+    assert out["global"] == {"score": None, "pages_scored": 0, "pages_blocked": 1}, out["global"]
+    assert [p["page_type"] for p in out["pages"]] == ["accueil", "service", "contact"], "sample type order"
+    for key in ("brand", "domain", "date", "summary", "authority", "citation_test", "actions", "limits"):
+        assert out[key] == EDITORIAL[key], key
+
+
+def test_page_without_score_is_null():
+    with tempfile.TemporaryDirectory() as tmp:
+        audit(tmp)
+        contact = by_url(assemble.build(tmp, EDITORIAL))["https://exemple.fr/contact"]
+    assert contact["score"] is None and contact["findings"] == [], contact
+
+
+def test_malformed_findings_recorded():
+    with tempfile.TemporaryDirectory() as tmp:
+        audit(tmp)
+        home = by_url(assemble.build(tmp, EDITORIAL))["https://exemple.fr/"]
+    assert home["findings"] == [] and [e["step"] for e in home["facts"]["errors"]] == ["findings"], home["facts"]
+
+
+def test_renders_and_cli():
+    with tempfile.TemporaryDirectory() as tmp:
+        audit(tmp)
+        write(Path(tmp, "editorial.json"), EDITORIAL)
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = assemble.main([tmp, "--editorial", str(Path(tmp, "editorial.json"))])
+        report = json.loads(Path(tmp, "report.json").read_text(encoding="utf-8"))
+    assert code == 0
+    out = render.render(report, CSS)
+    assert out.startswith("<!DOCTYPE html>") and "Page : " + test_render.URL in out
+
+
+if __name__ == "__main__":
+    tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
+    failed = 0
+    for test in tests:
+        try:
+            test()
+        except Exception as exc:  # report every failing test, then exit non-zero
+            failed += 1
+            print("FAIL %s: %r" % (test.__name__, exc))
+    if failed:
+        sys.exit(1)
+    print("OK")

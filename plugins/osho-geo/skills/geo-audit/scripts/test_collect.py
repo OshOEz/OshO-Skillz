@@ -159,6 +159,60 @@ def test_cli_domain_network_down():
     assert {e["step"] for e in domain["errors"]} == {"robots", "llms_txt", "kg"}, domain["errors"]
 
 
+def recording_get(calls):
+    def wrapped(url, **kw):
+        calls.append(url)
+        return fake_get(final=url)(url, **kw)
+    return wrapped
+
+
+def test_pages_from_file():
+    other = "https://exemple.fr/blog/aides"
+    calls = []
+    with tempfile.TemporaryDirectory() as tmp:
+        urls = Path(tmp, "urls.txt")
+        urls.write_text("%s\n\n  %s  \n" % (URL, other), encoding="utf-8")
+        code = collect.main(["pages", str(urls), "--out", str(Path(tmp, "pages"))], get=recording_get(calls))
+        pages = [json.loads(Path(tmp, "pages", collect.slug(u), "page.json").read_text(encoding="utf-8"))
+                 for u in (URL, other)]
+    assert code == 0 and calls == [URL, other], calls
+    assert [p["url"] for p in pages] == [URL, other] and pages[1]["page_type"] == "article", pages
+    assert all(p["errors"] == [] and p["onpage"] for p in pages), pages
+
+
+def test_hostile_url_rejected():
+    hostile = ["https://exemple.fr/$(touch x)", "https://exemple.fr/`touch x`", "https://exemple.fr/a b",
+               "https://exemple.fr/a;b", "https://exemple.fr/a|b", "https://exemple.fr/a&b", "https://exemple.fr/<a>",
+               "https://exemple.fr/a'b", 'https://exemple.fr/a"b', "javascript:alert(1)", "file:///etc/passwd"]
+    calls = []
+    with tempfile.TemporaryDirectory() as tmp:
+        urls = Path(tmp, "urls.txt")
+        urls.write_text("\n".join(hostile), encoding="utf-8")
+        code = collect.main(["pages", str(urls), "--out", str(Path(tmp, "pages"))], get=recording_get(calls))
+        assert collect.main(["page", hostile[0], "--out", str(Path(tmp, "pages"))], get=recording_get(calls)) == 0
+        pages = [json.loads(Path(tmp, "pages", collect.slug(u), "page.json").read_text(encoding="utf-8"))
+                 for u in hostile]
+        created = sorted(p.name for p in Path(tmp).iterdir())
+    assert code == 0 and calls == [], calls
+    assert all([e["step"] for e in p["errors"]] == ["url"] and p["onpage"] == {} for p in pages), pages
+    assert created == ["pages", "urls.txt"] and not Path("x").exists(), created
+
+
+def test_cli_domain_brand_file():
+    seen = []
+
+    def run(script, *args):
+        seen.append((script, args))
+        return {"status": 200, "error": None, "ai_bots": [], "candidates": []}
+    with tempfile.TemporaryDirectory() as tmp:
+        brand = Path(tmp, "brand.txt")
+        brand.write_text("Atelier $(touch x) Exemple\n", encoding="utf-8")
+        code = collect.main(["domain", "https://exemple.fr", "--brand-file", str(brand), "--out", tmp],
+                            get=fake_get(status=404, body=b""), run=run)
+    assert code == 0
+    assert ("kg.py", ("search", "Atelier $(touch x) Exemple", "--lang", "fr")) in seen, seen
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

@@ -11,7 +11,7 @@ L'outil s'appelle `WebSearch`. S'il n'est pas dans la liste des outils, le cherc
 3. **Les poser** une par une avec `WebSearch`, sans filtre de domaine. Noter les URL des sources renvoyées.
 4. **Noter** `cited: true` quand une source a pour hôte le domaine audité (avec ou sans `www.`, sous-domaines compris).
 
-Résultat, dans `report.json` :
+Résultat, dans `editorial.json` (étape 9 du skill) :
 
 ```json
 "citation_test": {"engine": "Claude (recherche web)", "questions": [

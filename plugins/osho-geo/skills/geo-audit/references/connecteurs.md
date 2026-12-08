@@ -23,10 +23,11 @@ Exemple : `claude mcp add --transport http semrush https://mcp.semrush.com/v1/mc
    - `peer_cohort` : le groupe de sites comparables (ex. « artisans de l'isolation en Bretagne, 10 à 50 salariés ») ;
    - `entity_stage` : le stade de l'entreprise (ex. `startup`, `établie`, `leader`).
 2. Lire `references/aaron/cite-domain-rating.md`. Interroger le connecteur pour le domaine audité seulement (domaines référents, qualité des liens, mots-clés, trafic estimé). N'envoyer au connecteur que le domaine, jamais la liste des pages.
-3. Écrire `$A/authority/run.json` au format de `references/aaron/audit-run.schema.json` :
+3. `mkdir -p "$A/authority"`, puis écrire `$A/authority/run.json` avec l'outil Write, au format de `references/aaron/audit-run.schema.json` :
    - `framework` : `CITE` ; `profile` : le type de domaine (`product-service`, `content-publisher`, `ecommerce`, `community-ugc`, `tool-utility`, `authority-institutional`, ou `default`) ;
    - `context` : `peer_cohort`, `market` (`fr` par défaut), `entity_stage`, `domain_type` (même valeur que `profile`, sauf `default` : alors un des types ci-dessus) ;
    - les 40 critères, chacun `pass`, `partial`, `fail`, `unknown` (avec `reason`) ou `na` (seulement C05, C06, C07, E09) ; un critère observé porte `evidence` (`type` `measured` pour une donnée du connecteur, `source` le nom de l'outil et du rapport, `observed_at` la date du jour, `confidence`).
-4. `python3 "$G/scripts/score.py" page "$A/authority/run.json" > "$A/authority/score.json"`.
+4. `if python3 "$G/scripts/score.py" page "$A/authority/run.json" > "$A/authority/score.tmp"; then mv "$A/authority/score.tmp" "$A/authority/score.json"; else rm -f "$A/authority/score.tmp"; fi`
+   - Code 1 avec `missing criteria: …` : lister les 40 critères, puis relancer.
    - Code 1 avec « un critère bloquant doit être observé » : T03, T05 ou T09 n'ont pas pu être observés (T09 demande l'accès à la Search Console du site). Pas de note d'autorité : `authority.score` vaut `null` et `limits` le dit.
-5. Dans `report.json` : `authority.connector` = `Ahrefs` ou `Semrush`, `authority.score` = le contenu de `score.json` (ou `null`), `authority.findings` = un constat par critère `partial` ou `fail`, au format de `references/constats.md`, `evidence_type` `mesuré`.
+5. Dans `editorial.json` (étape 9 du skill) : `authority.connector` = `Ahrefs` ou `Semrush`, `authority.score` = la valeur `score` de `$A/authority/score.json` (un nombre, ou `null`), `authority.findings` = un constat par critère `partial` ou `fail`, au format de `references/constats.md`, `evidence_type` `mesuré`.
