@@ -154,7 +154,7 @@ def page_note(page):
 
 def unjudged_reason(page):
     facts = page.get("facts") or {}
-    if facts.get("errors"):
+    if any(x.get("step") in ("fetch", "url") for x in facts.get("errors") or []):
         return "collecte en échec"
     if (facts.get("ssr") or {}).get("hint") == "client":
         return "contenu rendu dans le navigateur, absent du HTML servi"
@@ -357,8 +357,8 @@ def citation(report):
         return out + NOT_MEASURED % "aucune question n'a été posée à un moteur de réponse."
     pages = sum(1 for q in questions if q.get("cited") == "page auditée")
     site = sum(1 for q in questions if q.get("cited") in ("page auditée", "domaine", "sous-domaine"))
-    out += ("<p>Moteur interrogé : %s. <strong>Pages auditées citées : %d sur %d questions ; domaine ou "
-            "sous-domaine : %d</strong>.</p>" % (e(test.get("engine")), pages, len(questions), site))
+    out += ("<p>Moteur interrogé : %s. <strong>Pages auditées citées : %d sur %d questions ; site cité "
+            "(page auditée, domaine ou sous-domaine) : %d</strong>.</p>" % (e(test.get("engine")), pages, len(questions), site))
     return out + table(["Question", "Cité", "Sources de la réponse"], [
         [e(q.get("question")), e(q.get("cited")), "<br>".join(e(s) for s in q.get("sources") or [])]
         for q in questions])
@@ -450,6 +450,7 @@ def main(argv=None, lookup=shutil.which):
         print("Chrome introuvable : pas de PDF, imprimez rapport.html depuis le navigateur.", file=sys.stderr)
         return 0
     pdf = out / "rapport.pdf"
+    pdf.unlink(missing_ok=True)  # an old PDF must not pass for this one if Chrome fails
     # Flags of geo-seo-claude/skills/geo-report-pdf step 4; the time budget lets the colouring script run.
     done = subprocess.run([exe, "--headless=new", "--disable-gpu", "--no-sandbox",
                            "--print-to-pdf=%s" % pdf.resolve(), "--print-to-pdf-no-header", "--no-pdf-header-footer",

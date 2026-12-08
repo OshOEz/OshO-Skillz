@@ -66,6 +66,9 @@ def cited(sources, audited, domain):
     domain = _host("https://" + domain)
     levels = ["non"]
     for src in sources:
+        src = src.get("url") if isinstance(src, dict) else src
+        if not isinstance(src, str):  # a source without a URL string cites nothing
+            continue
         host = _host(src)
         if _bare(src) in audited:
             levels.append("page auditée")
@@ -87,8 +90,10 @@ def build(audit_dir, editorial):
     report["pages"] = pages
     test = report.get("citation_test") or {}
     if test.get("questions"):
+        # the URL reached after a redirect is the same audited page
+        audited = [p["url"] for p in pages] + [p["facts"].get("final_url") or p["url"] for p in pages]
         report["citation_test"] = dict(test, questions=[
-            dict(q, cited=cited(q.get("sources") or [], [p["url"] for p in pages], editorial.get("domain") or ""))
+            dict(q, cited=cited(q.get("sources") or [], audited, editorial.get("domain") or ""))
             for q in test["questions"]])
     report["domain_facts"] = _read(audit / "domain.json", "domain", dict, {}, domain_errors)
     if domain_errors:

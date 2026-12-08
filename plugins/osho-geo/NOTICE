@@ -8,7 +8,7 @@ REF = skills/geo-audit/references (relative to this plugin).
 
 
 1. aaron-marketing-skills
-   Repository: aaron-marketing-skills
+   Repository: https://github.com/aaron-he-zhu/aaron-marketing-skills
    License:    Apache License 2.0 (full text: LICENSE-APACHE-2.0)
    Commit:     3d3699c
 
@@ -40,7 +40,7 @@ REF = skills/geo-audit/references (relative to this plugin).
 
 
 2. geo-seo-claude
-   Repository: geo-seo-claude
+   Repository: https://github.com/zubair-trabzada/geo-seo-claude
    License:    MIT, Copyright (c) 2026 Zubair Trabzada
    Commit:     989cae0
 
@@ -69,7 +69,9 @@ REF = skills/geo-audit/references (relative to this plugin).
        __nuxt; "client" when a root holds under 200 characters of text and
        the rest of the body under 200.
      templates/geo-report-style.css      -> skills/geo-audit/assets/rapport.css
-       Content kept; a block "osho-geo additions" is appended at the end:
+       Content kept, except the Google Fonts @import, removed so that
+       opening the report or printing the PDF calls no third party (the
+       font stacks fall back to system fonts); a block "osho-geo additions" is appended at the end:
        table.plain keeps an ordinary last row (the upstream rule styles
        every table's last row as a total); code blocks wrap long lines
        (white-space: pre-wrap; overflow-wrap: anywhere).
@@ -89,7 +91,7 @@ REF = skills/geo-audit/references (relative to this plugin).
 
 
 3. ayrank-skills
-   Repository: ayrank-skills
+   Repository: https://github.com/ay-automate/ayrank-skills
    License:    MIT, Copyright (c) 2026 ay automate
    Commit:     75d2d40
 

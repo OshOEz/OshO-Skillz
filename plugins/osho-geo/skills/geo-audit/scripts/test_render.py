@@ -170,6 +170,16 @@ def test_failed_page_listed():
     assert "HTTP 404" in row, row
 
 
+def test_step_error_is_not_failed_collection():
+    """Only a fetch or url error means the collection failed; another step error keeps the real reason."""
+    for step, expected in (("fetch", True), ("url", True), ("citability", False)):
+        r = report()
+        r["pages"][2]["facts"]["errors"] = [{"step": step, "message": "panne"}]
+        row = [tr for tr in re.findall(r"<tr>.*?</tr>", section(render.render(r, CSS), "Pages auditées"), re.S)
+               if "/contact<" in tr][0]
+        assert ("collecte en échec" in row) == expected, (step, row)
+
+
 def test_thin_score_says_why():
     out = render.render(report(), CSS)
     page = section(out, "Page : " + URL)
@@ -188,6 +198,7 @@ def test_code_blocks_wrap():
     out = render.render(report(), CSS)
     rules = re.findall(r"(?<![\w-])pre\s*\{([^}]*)\}", out)
     assert any("white-space: pre-wrap" in r and "overflow-wrap: anywhere" in r for r in rules), rules
+    assert "googleapis" not in out, "system fonts only: no third-party call when the report opens"
 
 
 def test_iframe_hosts_in_facts():
@@ -202,7 +213,7 @@ def test_iframe_hosts_in_facts():
 
 def test_citation_page_or_domain():
     cit = section(render.render(report(), CSS), "Test de citation")
-    assert "Pages auditées citées : 1 sur 3 questions ; domaine ou sous-domaine : 2" in cit, cit
+    assert "Pages auditées citées : 1 sur 3 questions ; site cité (page auditée, domaine ou sous-domaine) : 2" in cit, cit
     assert "<th>Cité</th>" in cit and "Domaine cité" not in cit, cit
     cells = re.findall(r"<tr><td>[^<]*</td><td>([^<]*)</td>", cit)
     assert cells == ["page auditée", "sous-domaine", "non"], cells

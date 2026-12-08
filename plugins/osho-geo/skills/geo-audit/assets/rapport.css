@@ -1,10 +1,8 @@
-/* Modified for osho-geo: block "osho-geo additions" appended at the end (tables without a total row, code blocks that wrap). */
+/* Modified for osho-geo: Google Fonts @import removed (system fonts, no third-party call); block "osho-geo additions" appended at the end (tables without a total row, code blocks that wrap). */
 /* =====================================================
    GEO Audit Report — Professional PDF Stylesheet
    Rendered via pandoc → Chrome headless
    ===================================================== */
-
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
 
 /* ---- Page layout ---- */
 @page {

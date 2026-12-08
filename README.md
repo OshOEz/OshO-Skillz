@@ -131,7 +131,7 @@ Say *"audit GEO"* with one or more URLs, or a site: the skill samples its sitema
 |---|---|---|
 | **Measured** | Tags and headings, JSON-LD, robots meta, text before the first H2, FAQPage and tables, AI bots in robots.txt, llms.txt, Wikidata | Standard-library Python scripts |
 | **Judged** | The 80 CORE-EEAT criteria of each home, service, article or other page, each with a quote from the page as evidence; domain authority findings | One `geo-page-auditor` agent (Opus) per page; `score.py` computes the score |
-| **Citation test** | Is the domain among the sources for 10 to 20 customer questions (no brand name, no URL), checked by you first | Claude's web search only: one engine, one pass, searched from the US |
+| **Citation test** | Is an audited page, or the domain, among the sources for 10 to 20 customer questions (no brand name, no URL), checked by you first | Claude's web search only: one engine, one pass, searched from the US |
 | **Not measured** | Citations in ChatGPT, Gemini or Perplexity (they need their APIs); backlinks and traffic without a connector; pages rendered by JavaScript | A page with no text in its served HTML is flagged, not scored |
 
 The cover score is the mean of the page scores. A page score shows its coverage: criteria nothing could observe are left out and listed as not measured, and a page with too few observed criteria gets no score. About and contact pages are not scored; they serve as evidence for the trust criteria. Passage citability and domain authority are shown apart and never enter the score. With an Ahrefs or Semrush MCP connector, domain authority is scored on aaron's CITE grid; that part is **untested** so far with a real account. Without one, authority gets findings, no score.

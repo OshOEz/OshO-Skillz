@@ -78,6 +78,25 @@ def test_citation_level_computed():
     assert out["citation_test"]["questions"][0]["sources"] == sources["q1"]
 
 
+def test_citation_source_shapes():
+    """A source given as {"url", "title"} counts; None or a number is skipped, never a crash."""
+    sources = [None, 3, {"title": "sans url"}, {"url": "https://exemple.fr/x", "title": "Exemple"}]
+    assert assemble.cited(sources, [], "exemple.fr") == "domaine"
+    assert assemble.cited([None, {"url": None}], [], "exemple.fr") == "non"
+
+
+def test_citation_after_redirect():
+    """A citation of the page reached after a redirect counts as the audited page."""
+    with tempfile.TemporaryDirectory() as tmp:
+        audit(tmp)
+        path = Path(tmp, "pages", "a", "page.json")
+        write(path, dict(json.loads(path.read_text(encoding="utf-8")), final_url="https://exemple.fr/arrivee/"))
+        editorial = dict(EDITORIAL, citation_test={"engine": "Claude", "questions": [
+            {"question": "q", "sources": ["https://exemple.fr/arrivee"]}]})
+        out = assemble.build(tmp, editorial)
+    assert out["citation_test"]["questions"][0]["cited"] == "page auditée", out["citation_test"]
+
+
 def test_page_without_score_is_null():
     with tempfile.TemporaryDirectory() as tmp:
         audit(tmp)
