@@ -209,9 +209,10 @@ SITES = {
     "chatgpt": chatgpt.CHATGPT,
     "google-apercu": _site("Google, Aperçu IA", "", ask=ask_google),
     "google-ia": _site("Google, Mode IA", "&udm=50", ask=ask_google),
-    "perplexity": _site("Perplexity", "https://www.perplexity.ai/", read_perplexity),
-    "duckduckgo": _site("DuckDuckGo (Duck.ai)", "https://duck.ai/", read_duckduckgo, r"^continuer$|^continue$"),
-    "meta": _site("Meta AI", "https://www.meta.ai/", read_meta, r"^continuer$|^continue$"),
+    "perplexity": _site("Perplexity", "https://www.perplexity.ai/", read_perplexity, retry=chatgpt.CHATGPT.retry),
+    "duckduckgo": _site("DuckDuckGo (Duck.ai)", "https://duck.ai/", read_duckduckgo, r"^continuer$|^continue$",
+                        retry=chatgpt.CHATGPT.retry),
+    "meta": _site("Meta AI", "https://www.meta.ai/", read_meta, r"^continuer$|^continue$", retry=chatgpt.CHATGPT.retry),
 }
 
 
@@ -300,7 +301,7 @@ def api_site(engine, key, send=post):
             except (OSError, ValueError) as exc:  # the text of such an error may hold the header, key included
                 raise chatgpt.Stop("%s injoignable (%s)" % (name, type(exc).__name__)) from None
 
-    return _site(name, url, ask=ask, retry=" Cherche sur le web.")
+    return _site(name, url, ask=ask, retry=chatgpt.CHATGPT.retry)
 
 
 # ---- Command line
