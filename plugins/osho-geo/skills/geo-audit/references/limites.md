@@ -35,3 +35,4 @@ Selon l'audit :
 - Page dont la note est écartée par `score.py` (`score` à `null`, `thin_dimensions` non vide) : rien à ajouter, la section de la page dit pourquoi.
 - Note refusée par `score.py` (code 1) : « <url> : note non calculée, <message d'erreur en français> ».
 - Test de citation : les lignes de `references/test-citation.md`.
+- Relevé ChatGPT : les lignes de `references/chatgpt.md`.

@@ -12,6 +12,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections import Counter
 from datetime import date
 from html import escape
 from pathlib import Path
@@ -228,8 +229,12 @@ def cover(report):
         meta.append(("robots IA autorisés", "%d sur %d" % (sum(1 for b in bots if b.get("allowed")), len(bots))))
     questions = (report.get("citation_test") or {}).get("questions") or []
     if questions:
-        meta.append(("questions où le site est cité", "%d sur %d" % (
+        meta.append(("site cité par %s" % e(report["citation_test"].get("engine")), "%d sur %d" % (
             sum(1 for q in questions if cited_kind(q)), len(questions))))
+    asked = (report.get("chatgpt") or {}).get("questions") or []
+    if asked:
+        meta.append(("site cité par ChatGPT", "%d sur %d" % (
+            sum(1 for q in asked if q.get("cited_level") != "non"), len(asked))))
     items = "".join('<div class="cover-meta-item"><span class="value">%s</span><span class="label">%s</span></div>'
                     % (value, label) for label, value in meta if value)
     day = " · %s" % french_date(report["date"]) if report.get("date") else ""
@@ -418,6 +423,59 @@ def citation(report):
     return out
 
 
+def chatgpt(report):
+    """What ChatGPT searched, read and cited (chatgpt.py); empty when it was not asked."""
+    chat = report.get("chatgpt") or {}
+    questions = chat.get("questions") or []
+    if not chat:
+        return ""
+    out = "<h2>Ce que ChatGPT a cherché</h2>"
+    if chat.get("error"):
+        out += "<p>Relevé interrompu : %s.</p>" % e(chat["error"])
+    if not questions:
+        return out
+    cited = [q for q in questions if q.get("cited_level") != "non"]
+    read_only = [q for q in questions if q.get("cited_level") == "non" and q.get("read_level") != "non"]
+    out += ('<p class="lead"><strong>Site cité : %d sur %d questions ; site lu sans être cité : %d</strong>.</p>'
+            % (len(cited), len(questions), len(read_only)))
+    out += "<p>Relevé du %s, mode %s.%s</p>" % (
+        french_date(chat.get("observed_at")), e(chat.get("mode")),
+        " Les recherches lancées ne sont pas visibles sans compte." if chat.get("mode") == "sans compte" else "")
+    if chat.get("notes"):
+        out += "<h4>Ce qui gagne</h4><ul>%s</ul>" % "".join("<li>%s</li>" % e(n) for n in chat["notes"])
+    read, quoted = Counter(), Counter()
+    for q in questions:
+        for pages, count in ((q.get("read"), read), (q.get("cited"), quoted)):
+            count.update({short(p.get("url")).partition("/")[0] for p in pages or []})
+    if read:
+        top = sorted(read, key=lambda d: (-quoted[d], -read[d], d))[:15]
+        out += "<h4>Sites que ChatGPT lit et cite</h4>" + table(
+            ["Site", "Questions où il est lu", "Questions où il est cité"],
+            [[e(d), str(read[d]), str(quoted[d])] for d in top])
+    out += "<h4>Question par question</h4>"
+    for q in questions:
+        level = q.get("cited_level")
+        if level != "non":
+            kind, label = cited_kind({"cited": level}), e(level)
+        else:
+            kind, label = "", "lu, non cité" if q.get("read_level") != "non" else "non cité"
+        quoted_urls = {p.get("url") for p in q.get("cited") or []}
+        blocks = ""
+        if q.get("queries"):
+            blocks += toggle("%d recherche(s) lancée(s)" % len(q["queries"]),
+                             "<ul>%s</ul>" % "".join("<li>%s</li>" % e(x) for x in q["queries"]))
+        if q.get("read"):
+            blocks += toggle("%d page(s) lue(s), %d citée(s)" % (len(q["read"]), len(quoted_urls)), "<ul>%s</ul>" % "".join(
+                "<li>%s<br>%s%s</li>" % (e(p.get("title")), link(p.get("url")),
+                                         " <strong>citée</strong>" if p.get("url") in quoted_urls else "")
+                for p in q["read"]))
+        else:
+            blocks += "<p>ChatGPT a répondu de mémoire, aucune recherche web.</p>"
+        out += '<article class="question"><h4>%s</h4><span class="cited %s">%s</span>%s</article>' % (
+            e(q.get("question")), kind, label, blocks)
+    return out
+
+
 def actions(report):
     items = sorted(report.get("actions") or [], key=lambda a: a.get("priority") or 0)
     out = "<h2>Plan d'action</h2>"
@@ -456,8 +514,10 @@ def render(report, css):
              ("pages", "Pages auditées", pages_table(report))]
     parts += [("page-%d" % i, "/" + short(p.get("url")).partition("/")[2], page_section(p))
               for i, p in enumerate(pages, 1)]
-    parts += [("citation", "Test de citation", citation(report)), ("robots", "Robots IA", robots(report)),
+    parts += [("citation", "Test de citation", citation(report)), ("chatgpt", "ChatGPT", chatgpt(report)),
+              ("robots", "Robots IA", robots(report)),
               ("autorite", "Autorité", authority(report)), ("methode", "Méthode et limites", method(report))]
+    parts = [part for part in parts if part[2]]
     nav = "".join('<a href="#%s">%s</a>' % (key, e(label)) for key, label, _ in parts)
     body = "".join('<section id="%s"%s>%s</section>' % (key, ' class="page"' if key.startswith("page-") else "", html)
                    for key, _, html in parts)

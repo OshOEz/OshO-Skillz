@@ -5,7 +5,8 @@ Usage:
   python3 assemble.py <audit-dir> --editorial <editorial.json>   -> <audit-dir>/report.json
 Facts, scores and findings are copied from the files as they are; the global score is computed here, and so is
 "cited" of each citation-test question, from its sources: "page auditée", "domaine", "sous-domaine" or "non".
-editorial.json gives only brand, domain, date, summary, authority, citation_test, actions, limits.
+chatgpt.json (see chatgpt.py), when there, becomes "chatgpt" with the site's level among the pages cited and read.
+editorial.json gives only brand, domain, date, summary, authority, citation_test, chatgpt_notes, actions, limits.
 Standard library only.
 """
 import argparse
@@ -88,16 +89,24 @@ def build(audit_dir, editorial):
     report = {key: editorial[key] for key in EDITORIAL if key in editorial}
     report["global"] = aggregate([p["score"] for p in pages if p["score"]])
     report["pages"] = pages
+    # the URL reached after a redirect is the same audited page
+    audited = [p["url"] for p in pages] + [p["facts"].get("final_url") or p["url"] for p in pages]
+
+    def level(sources):
+        return cited(sources or [], audited, editorial.get("domain") or "")
+
     test = report.get("citation_test") or {}
     if test.get("questions"):
-        # the URL reached after a redirect is the same audited page
-        audited = [p["url"] for p in pages] + [p["facts"].get("final_url") or p["url"] for p in pages]
-        report["citation_test"] = dict(test, questions=[
-            dict(q, cited=cited(q.get("sources") or [], audited, editorial.get("domain") or ""))
-            for q in test["questions"]])
+        report["citation_test"] = dict(test, questions=[dict(q, cited=level(q.get("sources")))
+                                                        for q in test["questions"]])
+    chat = _read(audit / "chatgpt.json", "chatgpt", dict, None, domain_errors)
+    if chat:
+        report["chatgpt"] = dict(chat, notes=editorial.get("chatgpt_notes") or [], questions=[
+            dict(q, cited_level=level(q.get("cited")), read_level=level(q.get("read")))
+            for q in chat.get("questions") or []])
     report["domain_facts"] = _read(audit / "domain.json", "domain", dict, {}, domain_errors)
     if domain_errors:
-        report["domain_facts"]["errors"] = domain_errors
+        report["domain_facts"]["errors"] = (report["domain_facts"].get("errors") or []) + domain_errors
     return report
 
 

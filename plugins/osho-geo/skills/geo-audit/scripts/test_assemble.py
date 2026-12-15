@@ -111,6 +111,23 @@ def test_malformed_findings_recorded():
     assert home["findings"] == [] and [e["step"] for e in home["facts"]["errors"]] == ["findings"], home["facts"]
 
 
+def test_chatgpt_levels():
+    """chatgpt.json is merged; the site's place is computed among the pages cited, then among the pages read."""
+    with tempfile.TemporaryDirectory() as tmp:
+        write(Path(tmp, "chatgpt.json"), {"engine": "ChatGPT", "mode": "sans compte", "error": None, "questions": [
+            {"question": "q1", "queries": [], "read": [{"url": "https://exemple.fr/x", "title": ""}],
+             "cited": [{"url": "https://blog.exemple.fr/y", "title": ""}]},
+            {"question": "q2", "queries": [], "read": [], "cited": []}]})
+        chat = assemble.build(tmp, dict(EDITORIAL, chatgpt_notes=["Les guides gagnent."]))["chatgpt"]
+    assert [(q["cited_level"], q["read_level"]) for q in chat["questions"]] == [("sous-domaine", "domaine"),
+                                                                             ("non", "non")], chat
+    assert chat["notes"] == ["Les guides gagnent."], chat
+    with tempfile.TemporaryDirectory() as tmp:
+        assert "chatgpt" not in assemble.build(tmp, EDITORIAL), "no file, no section"
+        write(Path(tmp, "chatgpt.json"), "{")
+        assert "illisible" in assemble.build(tmp, EDITORIAL)["domain_facts"]["errors"][0]["message"]
+
+
 def test_renders_and_cli():
     with tempfile.TemporaryDirectory() as tmp:
         audit(tmp)

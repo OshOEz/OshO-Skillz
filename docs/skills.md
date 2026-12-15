@@ -48,7 +48,7 @@ Installé par le bootstrap (`osho-mantis@osho-skillz`). Lance les skills [google
 
 ## osho-geo
 
-Installed by the bootstrap (`osho-geo@osho-skillz`). GEO audits with no API key, built from files of aaron-marketing-skills (Apache-2.0), geo-seo-claude and ayrank-skills (MIT), copied with attribution in `plugins/osho-geo/NOTICE`. Scripts are standard-library Python, in `skills/geo-audit/scripts/`.
+Installed by the bootstrap (`osho-geo@osho-skillz`). GEO audits with no API key, built from files of aaron-marketing-skills (Apache-2.0), geo-seo-claude and ayrank-skills (MIT), copied with attribution in `plugins/osho-geo/NOTICE`. Scripts are standard-library Python (`chatgpt.py ask` also needs `uv`, which fetches Playwright, and Google Chrome), in `skills/geo-audit/scripts/`.
 
 | Component | Type | What it does |
 |---|---|---|
@@ -59,8 +59,9 @@ Installed by the bootstrap (`osho-geo@osho-skillz`). GEO audits with no API key,
 | `citability.py` | Script | Citability of each passage, a heuristic shown apart from the score, with French patterns; self-test: `python3 skills/geo-audit/scripts/test_citability.py` |
 | `check_page.py` | Script | Answer-first layout: words before the first H2, FAQPage, tables; self-test: `python3 skills/geo-audit/scripts/test_check_page.py` |
 | `score.py` | Script | `page`: aaron's calculator, with criteria nothing could observe left out and the coverage shown; `global`: mean of the page scores; self-test: `python3 skills/geo-audit/scripts/test_score.py` |
+| `chatgpt.py` | Script | `ask`: types each question into ChatGPT in a visible Chrome and records the pages read and cited (and the searches, with `--signed-in` after `login`, untested) → `chatgpt.json`; finds the response by its content, not its address; never works around a captcha; self-test: `python3 skills/geo-audit/scripts/test_chatgpt.py` |
 | `assemble.py` | Script | Audit folder (`page.json`, `score.json`, `findings.json` per page, `domain.json`) + `editorial.json` written by Claude → `report.json`, with the global score; self-test: `python3 skills/geo-audit/scripts/test_assemble.py` |
-| `render.py` | Script | `report.json` → `rapport.html` in the geo-seo-claude style, and `rapport.pdf` through headless Chrome; self-test: `python3 skills/geo-audit/scripts/test_render.py` |
+| `render.py` | Script | `report.json` → `rapport.html` with collapsible proofs, and `rapport.pdf` through headless Chrome; self-test: `python3 skills/geo-audit/scripts/test_render.py` |
 | `aaron/` | Scripts | aaron's connectors (`onpage`, `schema_lint`, `robots`, `sitemap`, `kg`) and `rubric-score.py`, unchanged except `robots.py` (search and user-fetch AI bots added to its list); self-test: `python3 skills/geo-audit/scripts/test_vendor.py` |
 
 ## Adding a skill

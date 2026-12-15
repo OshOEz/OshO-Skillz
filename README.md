@@ -132,7 +132,8 @@ Say *"audit GEO"* with one or more URLs, or a site: the skill samples its sitema
 | **Measured** | Tags and headings, JSON-LD, robots meta, text before the first H2, FAQPage and tables, AI bots in robots.txt, llms.txt, Wikidata | Standard-library Python scripts |
 | **Judged** | The 80 CORE-EEAT criteria of each home, service, article or other page, each with a quote from the page as evidence; domain authority findings | One `geo-page-auditor` agent (Opus) per page; `score.py` computes the score |
 | **Citation test** | Is an audited page, or the domain, among the sources for 10 to 20 customer questions (no brand name, no URL), checked by you first | Claude's web search only: one engine, one pass, searched from the US |
-| **Not measured** | Citations in ChatGPT, Gemini or Perplexity (they need their APIs); backlinks and traffic without a connector; pages rendered by JavaScript | A page with no text in its served HTML is flagged, not scored |
+| **ChatGPT** (optional) | The pages ChatGPT reads and cites for the same questions, and with a signed-in profile (**untested**) the searches it runs | `chatgpt.py` drives a visible Chrome with Playwright (`uv run`), signed out by default. OpenAI's terms forbid extracting output by program: with `--signed-in`, the account is at risk |
+| **Not measured** | Citations in Gemini or Perplexity (they need their APIs); backlinks and traffic without a connector; pages rendered by JavaScript | A page with no text in its served HTML is flagged, not scored |
 
 The cover score is the mean of the page scores. A page score shows its coverage: criteria nothing could observe are left out and listed as not measured, and a page with too few observed criteria gets no score. About and contact pages are not scored; they serve as evidence for the trust criteria. Passage citability and domain authority are shown apart and never enter the score. With an Ahrefs or Semrush MCP connector, domain authority is scored on aaron's CITE grid; that part is **untested** so far with a real account. Without one, authority gets findings, no score.
 
@@ -143,11 +144,12 @@ rapport.html      French client report, published as a private artifact when the
 rapport.pdf       the same, printed by headless Chrome (without Chrome: print rapport.html from the browser)
 report.json       everything the report shows, assembled by assemble.py from the files below and editorial.json
 editorial.json    the parts Claude writes: summary, action plan, citation test questions and sources, limits
+chatgpt.json      pages ChatGPT read and cited per question (chatgpt.py, optional)
 domain.json       AI bots in robots.txt, llms.txt, Wikidata (collect.py domain)
 pages/<slug>/     page.html, page.json (script facts, collect.py pages), run.json (80 criteria), findings.json, score.json
 ```
 
-Audited URLs go nowhere but the audited site, except the brand name to Wikidata, the domain to a connector you chose, and the report to your private artifact. The folder holds a client's pages and findings: keep it out of public repos.
+Audited URLs go nowhere but the audited site, except the brand name to Wikidata, the domain to a connector you chose, the questions (never the URLs) to ChatGPT if you accept it, and the report to your private artifact. The folder holds a client's pages and findings: keep it out of public repos.
 
 ## Repository layout
 

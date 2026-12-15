@@ -141,7 +141,7 @@ pre { font: 13.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 .squares .page { background: var(--bar); border-color: var(--bar); }
 .question { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: center; border-bottom: 1px solid var(--line); padding: 12px 0; }
 .question h4, section .question h4 { margin: 0; font-weight: 600; }
-.question .proof { grid-column: 1 / -1; }
+.question .proof, .question > p { grid-column: 1 / -1; }
 .cited { padding: 4px 12px; border-radius: 99px; font-size: 14px; font-weight: 600; border: 1.5px solid var(--line); white-space: nowrap; }
 .cited.site { background: var(--lime); color: #00463c; border-color: transparent; }
 .cited.page { background: var(--bar); color: var(--bg); border-color: transparent; }

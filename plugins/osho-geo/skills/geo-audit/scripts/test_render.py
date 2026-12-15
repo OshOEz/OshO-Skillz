@@ -245,6 +245,37 @@ def test_citation_page_or_domain():
     assert cells == ["page auditée", "sous-domaine", "non cité"], cells
 
 
+def chatgpt():
+    return {"engine": "ChatGPT", "mode": "connecté", "observed_at": "2026-12-15", "error": None,
+            "notes": ["Les guides publics dominent."], "questions": [
+                {"question": "Combien coûte l'isolation ?", "forced": True, "queries": ["prix isolation 2026"],
+                 "read": [{"url": "https://exemple.fr/", "title": "<b>Accueil</b>"},
+                          {"url": "https://guide.example/a", "title": "Guide"},
+                          {"url": "https://guide.example/b", "title": "Guide B"}],
+                 "cited": [{"url": "https://guide.example/a", "title": "Guide"}],
+                 "cited_level": "non", "read_level": "domaine"},
+                {"question": "Quelles aides ?", "forced": False, "queries": [], "read": [], "cited": [],
+                 "cited_level": "non", "read_level": "non"}]}
+
+
+def test_chatgpt_section():
+    title = "Ce que ChatGPT a cherché"
+    assert title not in render.render(report(), CSS), "not run: no section"
+    part = section(render.render(dict(report(), chatgpt=chatgpt()), CSS), title)
+    assert "Site cité : 0 sur 2 questions ; site lu sans être cité : 1" in part, part
+    assert "prix isolation 2026" in part and "Les guides publics dominent." in part, part
+    assert "lu, non cité" in part and "aucune recherche web" in part, part
+    assert "<b>Accueil</b>" not in part and "&lt;b&gt;Accueil&lt;/b&gt;" in part, "escaped"
+    assert re.search(r"guide\.example</td><td>1</td><td>1</td>", part), "domains: questions read, questions cited"
+
+
+def test_chatgpt_without_account_says_so():
+    chat = dict(chatgpt(), mode="sans compte", error="champ de question introuvable")
+    part = section(render.render(dict(report(), chatgpt=chat), CSS), "Ce que ChatGPT a cherché")
+    assert "recherches lancées ne sont pas visibles sans compte" in part, part
+    assert "champ de question introuvable" in part, part
+
+
 def test_other_type_shows_profile():
     r = report()
     r["pages"][0]["page_type"] = "autre"
