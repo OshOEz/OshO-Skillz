@@ -4,6 +4,8 @@ import copy
 import io
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -341,6 +343,17 @@ def test_pdf_button_only_with_a_pdf():
     out = render.render(r, CSS, pdf=True)
     assert '<a id="pdf" class="button" href="rapport.pdf" download="audit-geo-exemple.fr-script.pdf"' in out, out[:3000]
     assert 'claude.use("downloads")' in out
+
+
+def test_inline_script_parses():
+    """One syntax error would leave every button dead."""
+    node = shutil.which("node")
+    if not node:
+        return
+    out = render.render(report(), CSS, pdf=True)
+    script = out[out.rindex("<script>") + len("<script>"):out.rindex("</script>")]
+    done = subprocess.run([node, "--check", "-"], input=script, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 def test_cli_without_chrome():

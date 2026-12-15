@@ -74,15 +74,15 @@ SCRIPT = """<script>
   // Opened from a folder, the link downloads by itself; a published artifact must go through its host.
   var pdf = document.getElementById('pdf');
   if (pdf && window.claude && window.claude.use) {
-    var status = pdf.parentElement.querySelector('[role=status]');
-    var downloads = window.claude.use("downloads");
+    const status = pdf.parentElement.querySelector('[role=status]');
+    const downloads = window.claude.use("downloads");
     pdf.addEventListener('click', async function(event) {
       event.preventDefault();
       status.textContent = 'Préparation du PDF…';
       try {
         var host = await Promise.race([downloads, new Promise(function(done) { setTimeout(done, 8000, null); })]);
         if (!host) {
-          status.textContent = 'Téléchargement indisponible dans cette vue : connectez-vous à Claude, ou demandez le PDF à l\'auteur.';
+          status.textContent = 'Téléchargement indisponible dans cette vue : connectez-vous à Claude, ou demandez le PDF à l’auteur.';
           return;
         }
         var answer = await fetch(pdf.getAttribute('href'));
@@ -90,7 +90,7 @@ SCRIPT = """<script>
         await host.save({filename: pdf.download, data: await answer.blob()});
         status.textContent = 'PDF enregistré.';
       } catch (error) {
-        status.textContent = error && error.code === 'declined' ? '' : 'Le PDF n\'a pas pu être téléchargé.';
+        status.textContent = error && error.code === 'declined' ? '' : 'Le PDF n’a pas pu être téléchargé.';
       }
     });
   }
