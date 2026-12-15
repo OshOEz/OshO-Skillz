@@ -46,6 +46,7 @@ PAUSE = 8  # seconds between two questions
 READ_KEYS = {"search_result_groups", "searchSources", "search_sources"}
 CITED_KEYS = {"content_references", "references", "componentResults", "citations"}
 QUERY_KEYS = {"search_query", "search_queries", "search_model_queries"}
+PICTURES = re.compile(r"^https?://(images\.openai\.com|[^/]*\.(oaiusercontent|oaistatic)\.com)/")  # not sources
 SKIPPED_KEYS = {"images", "image_query", "image_results", "thumbnail", "thumbnails"}
 
 
@@ -104,7 +105,7 @@ def parse(text):
             if node.get("type") == "search_result_group":
                 zone = read
             url = node.get("url")
-            if zone is not None and isinstance(url, str) and url.startswith(("http://", "https://")):
+            if zone is not None and isinstance(url, str) and url.startswith(("http://", "https://")) and not PICTURES.match(url):
                 try:
                     url = clean_url(url)
                 except ValueError:
