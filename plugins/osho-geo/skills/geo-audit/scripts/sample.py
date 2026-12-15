@@ -61,9 +61,11 @@ def build(urls, per_type=3):
     groups = {}
     for url in urls:
         groups.setdefault(classify(url), []).append(url)
-    # Main language: the pages without a prefix if there are any besides the home page, else the most common prefix.
+    # Main language: the most common prefix, unless the pages without one are at least half as many.
     languages = Counter(_language(u) for u in urls if classify(u) != "accueil")
-    main_language = "" if not languages or "" in languages else languages.most_common(1)[0][0]
+    bare = languages.pop("", 0)
+    top, count = languages.most_common(1)[0] if languages else ("", 0)
+    main_language = "" if 2 * bare >= count else top
     picked = []
     for page_type in TYPES:
         # Main language, then shortest paths first, to prefer parent pages over their children.

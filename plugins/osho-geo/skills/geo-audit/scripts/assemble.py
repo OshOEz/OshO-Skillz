@@ -80,6 +80,10 @@ def cited(sources, audited, domain):
     return min(levels, key=["page auditée", "domaine", "sous-domaine", "non"].index)
 
 
+def _dicts(value):
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
 def build(audit_dir, editorial):
     audit = Path(audit_dir)
     folders = sorted(p for p in (audit / "pages").glob("*") if (p / "page.json").exists())
@@ -98,12 +102,17 @@ def build(audit_dir, editorial):
     test = report.get("citation_test") or {}
     if test.get("questions"):
         report["citation_test"] = dict(test, questions=[dict(q, cited=level(q.get("sources")))
-                                                        for q in test["questions"]])
+                                                        for q in _dicts(test["questions"])])
     chat = _read(audit / "chatgpt.json", "chatgpt", dict, None, domain_errors)
     if chat:
-        report["chatgpt"] = dict(chat, notes=editorial.get("chatgpt_notes") or [], questions=[
-            dict(q, cited_level=level(q.get("cited")), read_level=level(q.get("read")))
-            for q in chat.get("questions") or []])
+        questions = []
+        for q in _dicts(chat.get("questions")):
+            read, kept = ([dict(p, own=level([p]) != "non") for p in _dicts(q.get(key))] for key in ("read", "cited"))
+            # Nothing at all: the answer was not read, which is not "not cited".
+            seen = bool(read or kept or q.get("queries"))
+            questions.append(dict(q, read=read, cited=kept, cited_level=level(kept) if seen else None,
+                                  read_level=level(read) if seen else None))
+        report["chatgpt"] = dict(chat, notes=editorial.get("chatgpt_notes") or [], questions=questions)
     report["domain_facts"] = _read(audit / "domain.json", "domain", dict, {}, domain_errors)
     if domain_errors:
         report["domain_facts"]["errors"] = (report["domain_facts"].get("errors") or []) + domain_errors

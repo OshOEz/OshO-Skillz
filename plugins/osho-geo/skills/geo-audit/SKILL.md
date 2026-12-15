@@ -80,9 +80,10 @@ Juge cette page.
 
 Les mêmes questions sont posées à deux moteurs de réponse. Deux moteurs valent mieux qu'un : l'un peut citer un site que l'autre ignore.
 
-1. **Questions** : 10 à 20, tirées des pages selon `references/test-citation.md`, **validées par l'utilisateur avant toute recherche**. Dans le même message, le prévenir : « Je les pose à Claude puis à ChatGPT, dans une fenêtre Chrome, sans compte. Les conditions d'OpenAI interdisent d'extraire les réponses par programme : dis-moi si tu préfères t'en passer. » Si l'utilisateur a demandé de tout faire sans l'interroger, prendre les questions telles quelles et l'écrire dans `limits`. Écrire la liste dans `$A/questions.txt` avec l'outil Write, une par ligne.
-2. **ChatGPT** : lancer `scripts/chatgpt.py` en arrière-plan, selon `references/chatgpt.md` → `$A/chatgpt.json`.
+1. **Questions** : 10 à 20, tirées des pages selon `references/test-citation.md`, **validées par l'utilisateur avant toute recherche**. Dans le même message, le prévenir : « Je les pose à Claude puis à ChatGPT, dans une fenêtre Chrome, sans compte. Les conditions d'OpenAI interdisent d'extraire les réponses par programme : dis-moi si tu préfères t'en passer. » Si l'utilisateur a demandé de tout faire sans l'interroger, prendre les questions telles quelles, l'écrire dans `limits`, et redire la phrase sur les conditions d'OpenAI dans la réponse finale. Écrire la liste dans `$A/questions.txt` avec l'outil Write, une par ligne.
+2. **ChatGPT** : lancer `scripts/chatgpt.py` en arrière-plan, avec un délai maximal de 2 heures, selon `references/chatgpt.md` → `$A/chatgpt.json`.
 3. **Claude**, pendant ce temps : selon `references/test-citation.md`, une recherche par question, **toutes** les sources gardées.
+4. **Attendre la fin** de `chatgpt.py` avant l'étape 9 : tant qu'il tourne, `error` vaut « relevé non terminé ».
 
 Ne pas noter soi-même si le site est cité : `assemble.py` le calcule pour les deux moteurs (`page auditée`, `domaine`, `sous-domaine`, `non`). Un moteur indisponible (pas d'outil de recherche, pas de Chrome, refus de l'utilisateur, arrêt du script) : le rapport se fait avec l'autre, et `limits` le dit. Aucun des deux : section « non mesuré ».
 
@@ -95,9 +96,9 @@ Ne pas noter soi-même si le site est cité : `assemble.py` le calcule pour les 
 | `brand`, `domain`, `date` | la marque de l'étape 4, `D`, la date du jour (AAAA-MM-JJ) |
 | `summary` | 2 ou 3 paragraphes en français séparés par une ligne vide : l'état du site, les 3 constats les plus graves, ce qui marche ; aucun chiffre d'étude ni gain promis |
 | `authority` | `{"connector": null, "score": null, "findings": [<constats de l'étape 7>]}` ; avec connecteur, voir `references/connecteurs.md` |
-| `citation_test` | les réponses de Claude à l'étape 8 : `engine` et `questions` (`question`, `sources`), sans `cited` |
-| `actions` | 5 à 10 actions `{"priority", "title", "pages", "effort"}` : critiques d'abord, puis élevés ; un même correctif sur plusieurs pages = une action ; `effort` en unités concrètes (« 30 min », « 1 jour ») |
-| `chatgpt_notes` | seulement si `$A/chatgpt.json` existe : voir `references/chatgpt.md` |
+| `citation_test` | les réponses de Claude à l'étape 8 : `engine` et `questions`, une liste de `{"question", "sources"}` : la question recopiée de `$A/questions.txt`, `sources` une liste d'URL ; sans `cited` |
+| `actions` | liste de 5 à 10 actions `{"priority", "title", "pages", "effort"}` (`priority` un nombre, `pages` une liste d'URL) : critiques d'abord, puis élevés ; un même correctif sur plusieurs pages = une action ; `effort` en unités concrètes (« 30 min », « 1 jour ») |
+| `chatgpt_notes` | liste de phrases, seulement si `$A/chatgpt.json` existe : voir `references/chatgpt.md` |
 | `limits` | les lignes de `references/limites.md` qui s'appliquent, et celles du test de citation |
 
    Les règles de `references/constats.md` valent aussi pour `summary` et `actions`.

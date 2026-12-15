@@ -117,10 +117,12 @@ def test_chatgpt_levels():
         write(Path(tmp, "chatgpt.json"), {"engine": "ChatGPT", "mode": "sans compte", "error": None, "questions": [
             {"question": "q1", "queries": [], "read": [{"url": "https://exemple.fr/x", "title": ""}],
              "cited": [{"url": "https://blog.exemple.fr/y", "title": ""}]},
-            {"question": "q2", "queries": [], "read": [], "cited": []}]})
+            {"question": "q2", "queries": ["x"], "read": [{"url": "https://autre.example/"}], "cited": []},
+            {"question": "q3", "queries": [], "read": [], "cited": []}, "broken"]})
         chat = assemble.build(tmp, dict(EDITORIAL, chatgpt_notes=["Les guides gagnent."]))["chatgpt"]
     assert [(q["cited_level"], q["read_level"]) for q in chat["questions"]] == [("sous-domaine", "domaine"),
-                                                                             ("non", "non")], chat
+                                                                             ("non", "non"), (None, None)], chat
+    assert [p["own"] for q in chat["questions"] for p in q["read"] + q["cited"]] == [True, True, False], chat
     assert chat["notes"] == ["Les guides gagnent."], chat
     with tempfile.TemporaryDirectory() as tmp:
         assert "chatgpt" not in assemble.build(tmp, EDITORIAL), "no file, no section"

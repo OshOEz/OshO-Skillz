@@ -266,13 +266,13 @@ def chatgpt():
     return {"engine": "ChatGPT", "mode": "connecté", "observed_at": "2026-12-15", "error": None,
             "notes": ["Les guides publics dominent."], "questions": [
                 {"question": "Combien coûte l'isolation ?", "forced": True, "queries": ["prix isolation 2026"],
-                 "read": [{"url": "https://exemple.fr/", "title": "<b>Accueil</b>"},
+                 "read": [{"url": "https://exemple.fr/", "title": "<b>Accueil</b>", "own": True},
                           {"url": "https://guide.example/a", "title": "Guide"},
                           {"url": "https://guide.example/b", "title": "Guide B"}],
                  "cited": [{"url": "https://guide.example/a", "title": "Guide"}],
                  "cited_level": "non", "read_level": "domaine"},
                 {"question": "Quelles aides ?", "forced": False, "queries": [], "read": [], "cited": [],
-                 "cited_level": "non", "read_level": "non"}]}
+                 "cited_level": None, "read_level": None}]}
 
 
 def test_chatgpt_section():
@@ -282,9 +282,39 @@ def test_chatgpt_section():
     assert "<b>3</b>" in part and "<b>1</b>" in part and "<b>0</b>" in part, "read, cited, yours"
     assert "Lues chez vous, jamais citées" in part and "exemple.fr" in part, part
     assert "prix isolation 2026" in part and "Les guides publics dominent." in part, part
-    assert "lu, non cité" in part and "aucune recherche web" in part, part
+    assert "lu, non cité" in part and "Aucune recherche web relevée" in part, part
     assert "<b>Accueil</b>" not in part and "&lt;b&gt;Accueil&lt;/b&gt;" in part, "escaped"
     assert re.search(r"guide\.example</span>.*?cité dans 1, lu dans 1", part), "domains: questions cited, questions read"
+
+
+def test_unread_answer_is_not_a_miss():
+    """An answer that could not be read is left out of the totals, and never shown as "not cited"."""
+    r = dict(report(), chatgpt=chatgpt())
+    out = render.render(r, CSS)
+    assert '<span class="value">0 sur 1</span><span class="label">site cité par ChatGPT</span>' in out, out[:4000]
+    cit = section(out, "Êtes-vous cité ?")
+    assert "<strong>0 sur 1</strong>" in cit and "Réponse non relevée : 1." in cit and "ChatGPT : non relevé" in cit, cit
+    assert "mémoire" not in out
+    for q in r["chatgpt"]["questions"]:
+        q.update(cited_level=None, read_level=None, read=[], cited=[], queries=[])
+    assert "site cité par ChatGPT" not in render.render(r, CSS), "nothing read, no figure on the cover"
+
+
+def test_same_question_typed_differently():
+    r = dict(report(), chatgpt=chatgpt())
+    r["chatgpt"]["questions"][0]["question"] = "combien coûte l’isolation\u00a0des combles ?"
+    r["chatgpt"]["questions"].append(dict(r["chatgpt"]["questions"][0], cited_level="domaine"))
+    cit = section(render.render(r, CSS), "Êtes-vous cité ?")
+    assert cit.count('<article class="question">') == 4 and "<strong>0 sur 1</strong>" in cit, "merged; first one counts"
+
+
+def test_loose_editorial_values():
+    r = report()
+    r["actions"] = [{"priority": "haute", "title": "B"}, {"priority": 1, "title": "A"}, {"title": "C"}]
+    r["citation_test"]["questions"][0]["sources"] = [{"url": "https://exemple.fr/", "title": "x"}]
+    out = render.render(r, CSS)
+    assert out.index("<strong>A</strong>") < out.index("<strong>B</strong>")
+    assert 'href="https://exemple.fr/"' in section(out, "Êtes-vous cité ?")
 
 
 def test_chatgpt_without_account_says_so():

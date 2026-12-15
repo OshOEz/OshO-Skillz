@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # /// script
-# requires-python = ">=3.9"
+# requires-python = ">=3.10"
 # dependencies = ["playwright>=1.40"]
 # ///
 """Asks ChatGPT each question in a visible Chrome and records what it searched, read and cited.
@@ -12,26 +12,32 @@ Usage:
 Signed out (default): fresh temporary profile, no account; gives the pages read and cited.
 --signed-in: uses the profile of `login`; also gives the search queries, which only that mode returns.
 The network address is never relied on: every response is read and the one that holds the search is kept.
-A response that cannot be recognised is saved without its tokens in <out>-brut/ for inspection.
-A captcha or a sign-in wall is never worked around: the window waits for the user, then the script stops.
+When none is recognised, <out>-inconnu.txt lists the key paths that hold web addresses, and nothing else of the
+responses: they carry tokens and account data. A question left unread has three empty lists and "found_at" null.
+A captcha or a sign-in wall is never worked around: the window waits for the user, then the script stops. It also
+stops after two unread questions in a row. "error" is null only when every question was asked.
 Only `ask` needs Playwright; the parsing is standard library.
 """
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 from datetime import date
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from render import chrome  # noqa: E402
 
 HOME = "https://chatgpt.com/"
 PROFILE = Path.home() / ".osho-geo" / "chatgpt-profile"
-CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 BOX = "textarea:visible, [contenteditable=true]:visible, [role=textbox]:visible"
 ANSWER_LIMIT = 180  # seconds for one answer
+SILENT_LIMIT = 60  # seconds before a still page without any search counts as answered
 HUMAN_LIMIT = 180  # seconds left to the user in front of a captcha
 PAUSE = 8  # seconds between two questions
 
@@ -59,10 +65,10 @@ def documents(text):
 
 
 def clean_url(url):
-    """Address without its fragment and the utm_source ChatGPT adds."""
+    """Address without its fragment and the utm_source ChatGPT adds; the rest stays byte for byte."""
     parts = urlsplit(url)
-    query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "utm_source"]
-    return urlunsplit((parts.scheme, parts.netloc, parts.path, urlencode(query), ""))
+    query = "&".join(x for x in parts.query.split("&") if not x.startswith("utm_source="))
+    return urlunsplit((parts.scheme, parts.netloc, parts.path, query, ""))
 
 
 def query_texts(value):
@@ -76,12 +82,12 @@ def query_texts(value):
     return []
 
 
-def whole(pages):
+def whole(pages, known):
     """{address: title} without the addresses cut while the answer was being written: titled with the bare
-    host, and the start of another one."""
+    host, and the start of another known one."""
     return {url: title for url, title in pages.items()
             if title != urlsplit(url).hostname or urlsplit(url).path in ("", "/")
-            or not any(other != url and other.startswith(url) for other in pages)}
+            or not any(other != url and other.startswith(url) for other in known)}
 
 
 def parse(text):
@@ -118,10 +124,10 @@ def parse(text):
                 pass
 
     walk(documents(text), None)
-    cited = whole(cited)
+    known = {**read, **cited}
+    read, cited = whole(read, known), whole(cited, known)
     for url, title in cited.items():  # a cited page was read, even when the read list leaves it out
         read[url] = read.get(url) or title
-    read = whole(read)
     return {"queries": list(queries), "read": [{"url": u, "title": t} for u, t in read.items()],
             "cited": [{"url": u, "title": t} for u, t in cited.items()]}
 
@@ -135,28 +141,58 @@ def best(bodies):
     return found[size.index(max(size))]
 
 
-def redact(text):
-    """Body without signed tokens, secrets and e-mail addresses."""
-    text = re.sub(r"eyJ[\w-]+\.[\w-]+\.[\w-]+", "[jeton]", text)
-    text = re.sub(r'("[^"]*(?:token|secret|cookie)[^"]*"\s*:\s*")[^"]*', r"\1[retiré]", text, flags=re.I)
-    return re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "[adresse]", text)
+def outline(text):
+    """Distinct "key path: address" lines of a body, without query strings: what repairing the reader needs.
+    No other value is kept, and the addresses of the service and of account pictures are left out."""
+    lines = {}
+
+    def walk(node, path):
+        if isinstance(node, list):
+            for item in node:
+                walk(item, path + "[]")
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                walk(value, path + "." + (key if re.fullmatch(r"[A-Za-z_]{1,40}", key) else "*"))
+        elif isinstance(node, str) and node.startswith(("http://", "https://")):
+            try:
+                parts = urlsplit(node)
+            except ValueError:
+                return
+            if not re.search(r"(openai|chatgpt|oaiusercontent|oaistatic|gravatar|googleusercontent|auth0)\.com$",
+                             parts.hostname or ""):
+                lines.setdefault(path, "%s: %s://%s%s" % (path, parts.scheme, parts.hostname, parts.path))
+        elif isinstance(node, str) and node[:1] == "{" and node[-1:] == "}":
+            try:
+                walk(json.loads(node), path + "{json}")
+            except ValueError:
+                pass
+
+    walk(documents(text), "")
+    return list(lines.values())
 
 
 class Stop(Exception):
     """The run cannot go on; what was collected is kept."""
 
 
-def open_chat(page):
-    """New chat, message box ready. The user solves what the site asks of a human."""
-    page.goto(HOME, wait_until="domcontentloaded")
+def wait_box(page):
+    """The message box, or Stop: the user solves what the site asks of a human, the script never does."""
     for limit in (20, HUMAN_LIMIT):
         try:
             page.locator(BOX).first.wait_for(timeout=limit * 1000)
-            break
+            return
         except Exception:
-            if limit == HUMAN_LIMIT:
-                raise Stop("champ de question introuvable : contrôle humain, connexion demandée ou page modifiée")
-            print("ChatGPT attend une action dans la fenêtre Chrome (contrôle humain ?)", file=sys.stderr, flush=True)
+            if page.is_closed():
+                raise Stop("fenêtre fermée")
+            if limit == 20:
+                print("ChatGPT attend une action dans la fenêtre Chrome (contrôle humain ?)", file=sys.stderr, flush=True)
+    raise Stop("champ de question introuvable : contrôle humain, connexion demandée ou page modifiée")
+
+
+def open_chat(page):
+    """New chat, message box ready."""
+    page.goto(HOME, wait_until="domcontentloaded")
+    wait_box(page)
     page.wait_for_timeout(3000)  # the consent banner and the sign-in panel come late
     for name in (re.compile(r"refuser|reject|decline", re.I), re.compile(r"^(fermer|close)$", re.I)):
         button = page.get_by_role("button", name=name)
@@ -165,15 +201,16 @@ def open_chat(page):
             page.wait_for_timeout(500)
 
 
-def wait_answer(page):
-    """Until the page text has not moved for 8 seconds."""
+def wait_answer(page, found):
+    """Until the page text has not moved for 8 seconds and `found()`: while it searches, the page is still too.
+    Without any search, a still page counts as answered after SILENT_LIMIT."""
     start, last, still = time.time(), None, 0
     page.wait_for_timeout(5000)
     while time.time() - start < ANSWER_LIMIT:
         text = page.locator("body").inner_text()
         still = still + 2 if text == last else 0
         last = text
-        if still >= 8:
+        if still >= 8 and (time.time() - start >= SILENT_LIMIT or found()):
             return
         page.wait_for_timeout(2000)
 
@@ -208,7 +245,7 @@ def ask(page, question, signed_in):
         page.keyboard.insert_text(question)
         page.wait_for_timeout(500)
         page.keyboard.press("Enter")
-        wait_answer(page)
+        wait_answer(page, lambda: best(bodies(list(finished)))[0])
         seen = bodies(list(finished))
         if signed_in:  # the saved conversation, queries included, only comes on a reload
             finished.clear()
@@ -218,59 +255,75 @@ def ask(page, question, signed_in):
     finally:
         page.remove_listener("requestfinished", keep)
     where, found = best(seen)
+    if not where:
+        wait_box(page)  # a captcha may have come after the question
     return where, found, seen
 
 
 def run(questions, out, signed_in):
-    from playwright.sync_api import sync_playwright
-
     result = {"engine": "ChatGPT", "mode": "connecté" if signed_in else "sans compte",
-              "observed_at": date.today().isoformat(), "questions": [], "error": None}
+              "observed_at": date.today().isoformat(), "asked": len(questions), "questions": [],
+              "error": "relevé non terminé"}
 
     def save():
         out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, sync_playwright() as p:
-        options = {"channel": "chrome", "headless": False, "viewport": {"width": 1280, "height": 900}}
-        if signed_in:  # the sign-in was made in plain Chrome, with the real keychain
-            options["ignore_default_args"] = ["--use-mock-keychain"]
-        context = p.chromium.launch_persistent_context(str(PROFILE) if signed_in else tmp, **options)
-        page = context.pages[0] if context.pages else context.new_page()
-        try:
-            for i, question in enumerate(questions, 1):
-                if i > 1:
-                    page.wait_for_timeout(PAUSE * 1000)
-                forced = False
-                where, found, seen = ask(page, question, signed_in)
-                if not found["read"]:  # answered from memory: ask once more for a web search
-                    forced = True
-                    page.wait_for_timeout(PAUSE * 1000)
-                    where, found, seen = ask(page, question + " Cherche sur le web.", signed_in)
-                if not where:
-                    raw = out.parent / (out.stem + "-brut")
-                    raw.mkdir(exist_ok=True)
-                    for n, (url, text) in enumerate(sorted(seen, key=lambda b: -len(b[1]))[:5], 1):
-                        (raw / ("question-%d-%d.txt" % (i, n))).write_text(url + "\n" + redact(text), encoding="utf-8")
-                result["questions"].append(dict(question=question, forced=forced, found_at=where, **found))
-                save()
-                print("%d/%d : %d recherches, %d pages lues, %d citées" % (
-                    i, len(questions), len(found["queries"]), len(found["read"]), len(found["cited"])), flush=True)
-        except Exception as exc:
-            result["error"] = str(exc).splitlines()[0][:300]
-        finally:
-            save()
+    save()  # an earlier run must not pass for this one
+    try:
+        from playwright.sync_api import sync_playwright
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, sync_playwright() as p:
+            options = {"channel": "chrome", "headless": False, "viewport": {"width": 1280, "height": 900}}
+            if signed_in:  # the sign-in was made in plain Chrome, with the real keychain
+                options["ignore_default_args"] = ["--use-mock-keychain"]
+            context = p.chromium.launch_persistent_context(str(PROFILE) if signed_in else tmp, **options)
             try:
-                context.close()
-            except Exception:  # the user closed the window
-                pass
+                ask_all(context.pages[0] if context.pages else context.new_page(), questions, signed_in, result,
+                        save, out)
+            finally:
+                try:
+                    context.close()
+                except Exception:  # the user closed the window
+                    pass
+        result["error"] = None
+    except Exception as exc:
+        result["error"] = (str(exc).splitlines() or [type(exc).__name__])[0][:300]
+    save()
     return result
+
+
+def ask_all(page, questions, signed_in, result, save, out):
+    unread = 0  # in a row
+    for i, question in enumerate(questions, 1):
+        if i > 1:
+            page.wait_for_timeout(PAUSE * 1000)
+        forced = False
+        where, found, seen = ask(page, question, signed_in)
+        if not found["read"]:  # answered from memory, or unread: ask once more, for a web search
+            forced = True
+            page.wait_for_timeout(PAUSE * 1000)
+            where, found, seen = ask(page, question + " Cherche sur le web.", signed_in)
+        result["questions"].append(dict(question=question, forced=forced, found_at=where, **found))
+        save()
+        print("%d/%d : %s" % (i, len(questions), "%d recherches, %d pages lues, %d citées" % (
+            len(found["queries"]), len(found["read"]), len(found["cited"])) if where else "non relevée"), flush=True)
+        unread = 0 if where else unread + 1
+        if not where:
+            lines = ["# %s\n%s" % (url, "\n".join(outline(text))) for url, text in seen if outline(text)]
+            (out.parent / (out.stem + "-inconnu.txt")).write_text("\n\n".join(lines) + "\n", encoding="utf-8")
+        if unread == 2:
+            raise Stop("deux questions de suite sans réponse lisible : limite atteinte, ou format changé")
 
 
 def login():
     """Plain Chrome on the script's own profile: the user signs in by hand."""
+    exe = chrome(shutil.which)
+    if not exe:
+        print("Google Chrome introuvable", file=sys.stderr)
+        return 1
     PROFILE.mkdir(parents=True, exist_ok=True, mode=0o700)
     print("Connecte-toi à ChatGPT dans la fenêtre, puis quitte ce Chrome (Cmd+Q).", flush=True)
-    return subprocess.run([CHROME, "--user-data-dir=%s" % PROFILE, "--no-first-run", HOME],
+    return subprocess.run([exe, "--user-data-dir=%s" % PROFILE, "--no-first-run", HOME],
                           capture_output=True).returncode
 
 
@@ -285,7 +338,8 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.command == "login":
         return login()
-    questions = [q.strip() for q in Path(args.questions).read_text(encoding="utf-8").splitlines() if q.strip()]
+    lines = Path(args.questions).read_text(encoding="utf-8").splitlines()
+    questions = list(dict.fromkeys(q.strip() for q in lines if q.strip()))
     if not questions:
         p.error("no question in %s" % args.questions)
     if args.signed_in and not PROFILE.exists():

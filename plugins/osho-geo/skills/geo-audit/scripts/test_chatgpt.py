@@ -1,6 +1,9 @@
 """Checks the ChatGPT reader on both known response shapes, wherever they come from. No browser, no network."""
+import contextlib
+import io
 import json
 import sys
+import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -88,17 +91,102 @@ def test_found_by_content_not_by_address():
     assert chatgpt.best(bodies[:1]) == (None, {"queries": [], "read": [], "cited": []})
 
 
-def test_tokens_are_removed():
-    clean = chatgpt.redact(STREAM + ' {"accessToken": "abc-def", "email": "a@exemple.fr"}')
-    assert "eyJ" not in clean and "abc-def" not in clean and "a@exemple.fr" not in clean, clean
-    assert "https://exemple.fr/combles" in clean
+def test_cut_address_is_compared_with_the_pages_read():
+    text = json.dumps({"search_result_groups": [{"entries": [{"url": "https://exemple.fr/combles", "title": "Combles"}]}],
+                       "content_references": [{"url": "https://exemple.fr/comb", "title": "exemple.fr"}]})
+    assert chatgpt.parse(text)["cited"] == []
+
+
+def test_address_kept_byte_for_byte():
+    for url, want in (("https://a.example/?page-12&utm_source=chatgpt.com#x", "https://a.example/?page-12"),
+                      ("https://a.example/%E9t%C3%A9?q=%E9", "https://a.example/%E9t%C3%A9?q=%E9"),
+                      ("https://a.example/?utm_source=chatgpt.com", "https://a.example/")):
+        assert chatgpt.clean_url(url) == want, chatgpt.clean_url(url)
+
+
+def test_outline_holds_addresses_only():
+    """What is written to disk when no response is recognised: no token, no account data."""
+    text = json.dumps({"user": {"name": "Jane Doe", "phone_number": "+33600000000", "email": "j@exemple.fr",
+                                "picture": "https://lh3.googleusercontent.com/abc"},
+                       "accessToken": "abc-def", "headers": {"authorization": "Bearer zzz"},
+                       "nested": json.dumps({"accessToken": "ghi-jkl", "nouvelle_cle": [
+                           {"lien": "https://exemple.fr/combles?session=secret"}]}),
+                       "6b210616-5a0c": {"lien": "https://autre.example/guide"}})
+    lines = chatgpt.outline(text)
+    assert lines == ["[].nested{json}.nouvelle_cle[].lien: https://exemple.fr/combles",
+                     "[].*.lien: https://autre.example/guide"], lines
+
+
+class FakePage:
+    """Just enough of a page to run ask_all and wait_answer."""
+    def __init__(self, texts):
+        self.texts, self.clock = texts, 0
+
+    def wait_for_timeout(self, ms):
+        self.clock += ms / 1000
+
+    def locator(self, _):
+        return self
+
+    def inner_text(self):
+        return self.texts(self.clock)
+
+
+def with_clock(page, call):
+    real = chatgpt.time.time
+    chatgpt.time.time = lambda: page.clock
+    try:
+        return call()
+    finally:
+        chatgpt.time.time = real
+
+
+def test_a_still_page_is_not_an_answer_yet():
+    """The page does not move while ChatGPT searches: the search must have come, or a minute gone."""
+    page = FakePage(lambda t: "Recherche sur le web" if t < 30 else "Réponse")
+    with_clock(page, lambda: chatgpt.wait_answer(page, lambda: page.clock > 32))
+    assert 32 < page.clock < 50, page.clock
+    page = FakePage(lambda t: "Réponse de mémoire")
+    with_clock(page, lambda: chatgpt.wait_answer(page, lambda: None))
+    assert 60 <= page.clock < 70, page.clock
+
+
+def test_stops_after_two_unread_questions():
+    empty = {"queries": [], "read": [], "cited": []}
+    asked, result = [], {"questions": []}
+    real = chatgpt.ask
+    chatgpt.ask = lambda page, question, signed_in: (asked.append(question), (None, dict(empty), []))[1]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, Path(tmp, "c.json"))
+        raise AssertionError("must stop")
+    except chatgpt.Stop:
+        pass
+    finally:
+        chatgpt.ask = real
+    assert len(asked) == 4 and [q["found_at"] for q in result["questions"]] == [None, None], (asked, result)
+
+
+def test_unfinished_run_says_so():
+    """Killed or unable to start: the file never looks complete, and an older one is replaced."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp, "chatgpt.json")
+        out.write_text('{"error": null, "questions": [{"question": "hier"}]}', encoding="utf-8")
+        sys.modules["playwright"] = None  # the import fails, as without Playwright
+        try:
+            result = chatgpt.run(["q"], out, False)
+        finally:
+            del sys.modules["playwright"]
+        saved = json.loads(out.read_text(encoding="utf-8"))
+    assert result["error"] and saved["error"] and saved["questions"] == [] and saved["asked"] == 1, saved
 
 
 if __name__ == "__main__":
     failed = 0
     for name, test in [(k, v) for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]:
         try:
-            test()
+            with contextlib.redirect_stdout(io.StringIO()):
+                test()
         except Exception as exc:
             failed += 1
             print("FAIL %s: %r" % (name, exc))

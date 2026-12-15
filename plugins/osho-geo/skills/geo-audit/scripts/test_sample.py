@@ -51,7 +51,7 @@ def test_main_language_first():
     out = sample.build([SITE + p for p in ("/", "/en/", "/en/a", "/en/b", "/reparation", "/points-de-collecte")], 2)
     picked = [p["url"] for p in out["sample"] if p["type"] == "autre"]
     assert picked == [SITE + "/reparation", SITE + "/points-de-collecte"], picked
-    out = sample.build([SITE + p for p in ("/", "/fr/aa", "/fr/bb", "/en/a")], 2)
+    out = sample.build([SITE + p for p in ("/", "/legal", "/fr/aa", "/fr/bb", "/fr/cc", "/en/a")], 2)
     picked = [p["url"] for p in out["sample"] if p["type"] == "autre"]
     assert picked == [SITE + "/fr/aa", SITE + "/fr/bb"], picked
 
