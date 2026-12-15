@@ -18,6 +18,7 @@ from score import score_page  # noqa: E402
 CSS = (HERE.parent / "assets" / "rapport.css").read_text(encoding="utf-8")
 CATALOG = str(HERE.parent / "references" / "aaron" / "framework-catalog.json")
 URL = "https://exemple.fr/services/isolation-combles"
+PAGE = "Page : exemple.fr/services/isolation-combles"
 DIMENSIONS = ["C", "O", "R", "E", "Exp", "Ept", "A", "T"]
 EVIDENCE = {"type": "measured", "source": URL, "observed_at": "2026-12-08", "confidence": "high"}
 
@@ -90,10 +91,11 @@ def test_sections_in_order():
     out = render.render(report(), CSS)
     assert out.startswith("<!DOCTYPE html>") and '<meta name="claude:search"' in out and "<title>" in out
     assert out.index('id="cover-section"') < out.index('id="content"'), "cover first"
-    want = ["Synthèse", "Pages auditées", "Accès des robots IA", "Page : " + URL, "Page : https://exemple.fr/",
-            "Page : https://exemple.fr/contact", "Autorité du domaine", "Test de citation", "Plan d'action",
-            "Méthode et limites"]
+    want = ["Synthèse", "Plan d'action", "Pages auditées", PAGE, "Page : exemple.fr", "Page : exemple.fr/contact",
+            "Test de citation", "Accès des robots IA", "Autorité du domaine", "Méthode et limites"]
     assert h2s(out) == want, h2s(out)
+    targets = re.findall(r'<a href="#([^"]+)"', out[out.index("<nav"):out.index("</nav>")])
+    assert len(targets) == len(want) and all('<section id="%s"' % x in out for x in targets), targets
 
 
 def test_page_content_is_escaped():
@@ -117,22 +119,47 @@ def test_blocked_page_shows_bloquant():
     row = [tr for tr in re.findall(r"<tr>.*?</tr>", section(out, "Pages auditées"), re.S)
            if ">https://exemple.fr/<" in tr][0]
     assert "Bloquant" in row and "/100" not in row, row
-    page = section(out, "Page : https://exemple.fr/<")
+    page = section(out, "Page : exemple.fr<")
     assert "Bloquant" in page and "/100" not in page and "C01" in page and "T04" in page, page
 
 
 def test_coverage_shown():
     out = render.render(report(), CSS)
     assert "62 critères sur 80" in section(out, "Pages auditées")
-    assert "62 critères sur 80" in section(out, "Page : " + URL)
+    assert "62 critères sur 80" in section(out, PAGE)
 
 
 def test_evidence_type_label():
-    page = section(render.render(report(), CSS), "Page : " + URL)
+    page = section(render.render(report(), CSS), PAGE)
     findings = re.findall(r"<h3>.*?(?=<h3>|$)", page, re.S)
     assert len(findings) == 2, findings
     assert findings[0].startswith("<h3>Élevé") and findings[1].startswith("<h3>Faible"), "sorted by severity"
-    assert "(mesuré)" in findings[0] and "(jugé)" in findings[1], findings
+    assert "Mesuré par un script" in findings[0] and "Jugé à la lecture" in findings[1], findings
+
+
+def test_proof_is_behind_a_toggle():
+    """The title and the fix show at load; the proof is in a closed <details>, all open in the PDF."""
+    out = render.render(report(), CSS)
+    article = [a for a in re.findall(r'<article class="finding">.*?</article>', out, re.S) if "O05" in a][0]
+    visible = re.sub(r"<details.*?</details>", "", article, flags=re.S)
+    assert "Pas de données structurées Service" in visible and "Ajouter ce bloc." in visible, visible
+    assert "types JSON-LD : FAQPage" in article and "types JSON-LD : FAQPage" not in visible, article
+    assert '<details class="proof"><summary>Preuve</summary>' in article, article
+    assert "details::details-content" in out and "beforeprint" in out, "closed proofs still print"
+
+
+def test_unknown_severity_is_kept():
+    r = report()
+    r["pages"][0]["findings"][0]["severity"] = "bizarre"
+    assert "<h3>Bizarre <span>1</span></h3>" in section(render.render(r, CSS), PAGE)
+
+
+def test_source_links_are_http_only():
+    r = report()
+    r["citation_test"]["questions"][0]["sources"] = ["javascript:alert(1)", 'https://exemple.fr/"onclick="x']
+    out = render.render(r, CSS)
+    assert 'href="javascript' not in out and "javascript:alert(1)" in out
+    assert 'href="https://exemple.fr/&quot;onclick=&quot;x"' in out
 
 
 def test_no_global_score():
@@ -182,15 +209,15 @@ def test_step_error_is_not_failed_collection():
 
 def test_thin_score_says_why():
     out = render.render(report(), CSS)
-    page = section(out, "Page : " + URL)
+    page = section(out, PAGE)
     assert "Note non calculée" in page and "Expérience (Exp) : 1 sur 10" in page and "Autorité (A) : 1 sur 10" in page, page
     row = [tr for tr in re.findall(r"<tr>.*?</tr>", section(out, "Pages auditées"), re.S) if ">%s<" % URL in tr][0]
     assert "note non calculée" in row and "Autorité (A)" in row, row
     r = report()
     r["pages"][0]["score"].update(thin_dimensions=[], not_measured=["X%02d" % n for n in range(41)])
-    page = section(render.render(r, CSS), "Page : " + URL)
+    page = section(render.render(r, CSS), PAGE)
     assert "Note non calculée" in page and "41 critères non mesurés" in page, page
-    contact = section(out, "Page : https://exemple.fr/contact")
+    contact = section(out, "Page : exemple.fr/contact")
     assert "Page non notée : type de page hors grille" in contact and "non calculée" not in contact, contact
 
 
@@ -207,16 +234,15 @@ def test_iframe_hosts_in_facts():
                                          "https://cartes.exemple.net/x"]
     out = render.render(r, CSS)
     assert ("<td>Contenu dans un cadre externe</td><td>app.exemple.fr, cartes.exemple.net — non lu</td>"
-            in section(out, "Page : " + URL)), section(out, "Page : " + URL)
-    assert "cadre externe" not in section(out, "Page : https://exemple.fr/<")
+            in section(out, PAGE)), section(out, PAGE)
+    assert "cadre externe" not in section(out, "Page : exemple.fr<")
 
 
 def test_citation_page_or_domain():
     cit = section(render.render(report(), CSS), "Test de citation")
     assert "Pages auditées citées : 1 sur 3 questions ; site cité (page auditée, domaine ou sous-domaine) : 2" in cit, cit
-    assert "<th>Cité</th>" in cit and "Domaine cité" not in cit, cit
-    cells = re.findall(r"<tr><td>[^<]*</td><td>([^<]*)</td>", cit)
-    assert cells == ["page auditée", "sous-domaine", "non"], cells
+    cells = re.findall(r'<span class="cited[^"]*">([^<]*)</span>', cit)
+    assert cells == ["page auditée", "sous-domaine", "non cité"], cells
 
 
 def test_other_type_shows_profile():
@@ -224,12 +250,12 @@ def test_other_type_shows_profile():
     r["pages"][0]["page_type"] = "autre"
     r["pages"][0]["score"]["profile"] = "how-to-guide"
     out = render.render(r, CSS)
-    assert "<p>Type : Guide pratique." in section(out, "Page : " + URL)
+    assert "<p>Type : Guide pratique." in section(out, PAGE)
     assert "<td>Guide pratique</td>" in section(out, "Pages auditées")
     r["pages"][0]["score"]["profile"] = "profil-inconnu"
-    assert "<p>Type : profil-inconnu." in section(render.render(r, CSS), "Page : " + URL)
+    assert "<p>Type : profil-inconnu." in section(render.render(r, CSS), PAGE)
     r["pages"][0]["score"] = None
-    assert "<p>Type : Autre." in section(render.render(r, CSS), "Page : " + URL)
+    assert "<p>Type : Autre." in section(render.render(r, CSS), PAGE)
     assert all(p in render.PROFILES for p in json.loads(Path(CATALOG).read_text(encoding="utf-8"))
                ["frameworks"]["CORE-EEAT"]["profiles"]), "every catalog profile has a French label"
 

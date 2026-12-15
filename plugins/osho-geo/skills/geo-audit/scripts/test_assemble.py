@@ -120,7 +120,7 @@ def test_renders_and_cli():
         report = json.loads(Path(tmp, "report.json").read_text(encoding="utf-8"))
     assert code == 0
     out = render.render(report, CSS)
-    assert out.startswith("<!DOCTYPE html>") and "Page : " + test_render.URL in out
+    assert out.startswith("<!DOCTYPE html>") and test_render.PAGE in out
 
 
 if __name__ == "__main__":

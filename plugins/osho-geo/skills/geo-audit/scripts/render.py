@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Modified for osho-geo: built from geo-seo-claude templates/geo-report-template.html (MIT, see NOTICE); no pandoc, the HTML is built here with the template's ids and classes; French text; inline script reads French severities, keeps code blocks dark, has no "$" in its regex; a page set aside by score.py says why; code blocks wrap; a page typed "autre" shows its profile; the citation test tells an audited page from the domain.
-"""Renders report.json as one self-contained HTML report in the geo-seo-claude style, and a PDF through headless Chrome.
+# Modified for osho-geo: started from geo-seo-claude templates/geo-report-template.html (MIT, see NOTICE); the layout, the stylesheet and the inline script are now osho-geo's own: French text, proofs behind toggles, light and dark themes, everything open in the PDF.
+"""Renders report.json as one self-contained HTML report with collapsible proofs, and a PDF through headless Chrome.
 
 Usage:
   python3 render.py <report.json> --out <dir> [--pdf]   -> <dir>/rapport.html (and <dir>/rapport.pdf)
@@ -8,6 +8,7 @@ Without Chrome, --pdf prints one line and exits 0 with the HTML only. Standard l
 """
 import argparse
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -44,62 +45,37 @@ MONTHS = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "ao�
           "novembre", "décembre")
 NOT_MEASURED = '<p><em>Non mesuré</em> : %s</p>'
 
-# Inline script of geo-report-template.html: French severity words, no "$" in the score regex.
+# Toggles work without it: it only adds "open all", "copy" and the labels of stacked tables on a phone.
 SCRIPT = """<script>
-// Color-code table cells containing score values (e.g. "40/100", "58/100")
-// and apply severity classes to finding sections
-(function() {
-  function scoreColor(n) {
-    if (n >= 80) return 'excellent';
-    if (n >= 65) return 'good';
-    if (n >= 50) return 'fair';
-    if (n >= 35) return 'poor';
-    return 'critical';
-  }
-
-  // Color-code table cells with "XX/100" patterns
-  document.querySelectorAll('td').forEach(function(td) {
-    var text = td.textContent.trim();
-    var m = text.match(/^(\\d{1,3})\\/100/);
-    if (m && m[0].length === text.length) {
-      var score = parseInt(m[1]);
-      td.classList.add('score-' + scoreColor(score));
-      // Also style the row
-      var tr = td.parentElement;
-      tr.classList.add('score-' + scoreColor(score));
-    }
+{
+  document.querySelectorAll('.stack td').forEach(function(td) {
+    td.dataset.l = td.closest('table').rows[0].cells[td.cellIndex].textContent;
   });
-
-  // Style finding sections by the severity word that opens their h3 heading
-  var severities = {'critique': 'critical', 'élevé': 'high', 'moyen': 'medium', 'faible': 'low'};
-  document.querySelectorAll('h3').forEach(function(h3) {
-    var text = h3.textContent.toLowerCase();
-    var severity = null;
-    Object.keys(severities).forEach(function(word) {
-      if (text.indexOf(word) === 0) severity = severities[word];
-    });
-
-    if (severity) {
-      // Wrap following paragraphs/lists until next heading
-      var sibling = h3.nextElementSibling;
-      while (sibling && !['H1','H2','H3','H4'].includes(sibling.tagName)) {
-        // A code block keeps its dark ground: a light finding ground would hide its light text.
-        if (sibling.tagName !== 'PRE') sibling.classList.add('finding-' + severity);
-        sibling = sibling.nextElementSibling;
-      }
-    }
-  });
-
-  // Add section-break class to major h2s that should start on new page
-  var breakBefore = ['page :', "plan d'action"];
-  document.querySelectorAll('h2').forEach(function(h2) {
-    var text = h2.textContent.toLowerCase();
-    breakBefore.forEach(function(kw) {
-      if (text.indexOf(kw) === 0) h2.classList.add('section-break');
+  document.querySelectorAll('[data-all]').forEach(function(button) {
+    button.hidden = false;
+    button.addEventListener('click', function() {
+      var open = button.getAttribute('aria-pressed') !== 'true';
+      var section = button.closest('section');
+      section.querySelectorAll('details.proof:not(.facts)').forEach(function(d) { d.open = open; });
+      if (open) section.querySelectorAll('details.group').forEach(function(d) { d.open = true; });
+      button.setAttribute('aria-pressed', open);
+      button.textContent = open ? 'Masquer toutes les preuves' : 'Afficher toutes les preuves';
     });
   });
-})();
+  document.querySelectorAll('[data-copy]').forEach(function(button) {
+    button.hidden = false;
+    button.addEventListener('click', function() {
+      navigator.clipboard.writeText(button.parentElement.querySelector('code').textContent).then(
+        function() { button.textContent = 'Copié'; },
+        function() { button.textContent = 'Copie refusée : sélectionnez le code'; });
+    });
+  });
+  window.addEventListener('beforeprint', function() {
+    document.querySelectorAll('details').forEach(function(d) { d.open = true; });
+  });
+}
 </script>"""
+ALL_PROOFS = '<button type="button" data-all aria-pressed="false" hidden>Afficher toutes les preuves</button>'
 
 
 def e(value):
@@ -110,8 +86,44 @@ def table(head, rows, plain=True):
     """`rows` hold HTML already escaped. `plain`: the last row is not a total (see rapport.css)."""
     th = "".join("<th>%s</th>" % h for h in head)
     body = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % c for c in row) for row in rows)
-    return '<table%s><thead><tr>%s</tr></thead><tbody>%s</tbody></table>' % (
-        ' class="plain"' if plain else "", th, body)
+    return '<div class="scroll"><table class="stack%s"><thead><tr>%s</tr></thead><tbody>%s</tbody></table></div>' % (
+        " plain" if plain else "", th, body)
+
+
+def link(url):
+    """A clickable address only for http(s); anything else stays text."""
+    if str(url).lower().startswith(("http://", "https://")):
+        return '<a href="%s" rel="noopener noreferrer" target="_blank">%s</a>' % (e(url), e(url))
+    return e(url)
+
+
+def short(url):
+    """Address without its scheme, for titles."""
+    return re.sub(r"^https?://(www\.)?", "", str(url or "")).rstrip("/")
+
+
+def toggle(label, content, kind=""):
+    """`content` is HTML already escaped."""
+    return '<details class="proof%s"><summary>%s</summary><div>%s</div></details>' % (kind and " " + kind, label, content)
+
+
+def bars(dims):
+    """One bar per dimension, in grid order; under 50 the bar is coral."""
+    order = list(DIMENSIONS)  # grid order C O R E Exp Ept A T, not the calculator's alphabetical one
+    rows = sorted(dims.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99)
+    return '<div class="bars">%s</div>' % "".join(
+        '<div%s><span>%s</span><i style="--v:%d%%"></i><b>%d</b></div>' % (
+            ' class="low"' if v < 50 else "", DIMENSIONS.get(k, e(k)), v, v) for k, v in rows)
+
+
+def mean_dimensions(report):
+    """Mean of each dimension over the scored pages."""
+    scores = [p["score"] for p in report.get("pages") or [] if (p.get("score") or {}).get("score") is not None]
+    values = {}
+    for score in scores:
+        for k, v in (score.get("dimensions") or {}).items():
+            values.setdefault(k, []).append(v)
+    return {k: round(sum(v) / len(v)) for k, v in values.items()}
 
 
 def french_date(value):
@@ -204,15 +216,28 @@ def cover(report):
     badge = ('<span class="score-number">%d</span><span class="score-denom">/100</span>'
              '<span class="score-label">%s</span>' % (g, band(g)) if g is not None else
              '<span class="score-number">—</span><span class="score-label">non notée</span>')
-    meta = [("Date de l'audit", french_date(report["date"]) if report.get("date") else ""),
-            ("Pages auditées", str(len(report.get("pages") or []))),
-            ("Pages notées", e((report.get("global") or {}).get("pages_scored", "")))]
-    items = "".join('<div class="cover-meta-item"><span class="label">%s</span><span class="value">%s</span></div>'
-                    % (label, value) for label, value in meta if value)
-    return ('<div id="cover-section"><p class="cover-eyebrow">Audit de visibilité dans les moteurs de réponse IA'
-            ' (GEO)</p><h1>%s</h1><p class="cover-domain">%s</p><div class="geo-score-badge">%s</div>'
-            '<div class="cover-meta-grid">%s</div></div>'
-            % (e(report.get("brand")) or "Rapport d'audit GEO", e(report.get("domain")), badge, items))
+    dims = mean_dimensions(report) if g is not None else {}
+    chart = ('<div class="cover-chart"><p>Moyenne des pages notées, par dimension, sur 100</p>%s</div>' % bars(dims)
+             if dims else "")
+    pages = report.get("pages") or []
+    meta = [("pages auditées", str(len(pages))),
+            ("pages notées", e((report.get("global") or {}).get("pages_scored", ""))),
+            ("constats", str(sum(len(p.get("findings") or []) for p in pages)))]
+    bots = ((report.get("domain_facts") or {}).get("robots") or {}).get("bots") or []
+    if bots:
+        meta.append(("robots IA autorisés", "%d sur %d" % (sum(1 for b in bots if b.get("allowed")), len(bots))))
+    questions = (report.get("citation_test") or {}).get("questions") or []
+    if questions:
+        meta.append(("questions où le site est cité", "%d sur %d" % (
+            sum(1 for q in questions if cited_kind(q)), len(questions))))
+    items = "".join('<div class="cover-meta-item"><span class="value">%s</span><span class="label">%s</span></div>'
+                    % (value, label) for label, value in meta if value)
+    day = " · %s" % french_date(report["date"]) if report.get("date") else ""
+    return ('<header id="cover-section"><h1>%s</h1><p class="cover-domain">Audit de visibilité dans les moteurs de '
+            'réponse IA (GEO) · %s%s</p><div class="cover-main%s"><div class="geo-score-badge">%s</div>%s</div>'
+            '<div class="cover-meta-grid">%s</div></header>'
+            % (e(report.get("brand")) or "Rapport d'audit GEO", e(report.get("domain")), day,
+               "" if chart else " alone", badge, chart, items))
 
 
 def synthesis(report):
@@ -226,17 +251,19 @@ def synthesis(report):
     if g.get("pages_blocked"):
         line += " Pages bloquées par un critère éliminatoire : %s." % e(g["pages_blocked"])
     paras = "".join("<p>%s</p>" % e(p.strip()) for p in (report.get("summary") or "").split("\n\n") if p.strip())
-    return "<h2>Synthèse</h2><blockquote><p>%s</p></blockquote>%s" % (line, paras)
+    return '<h2>Synthèse</h2><p class="lead">%s</p><div class="cols">%s</div>' % (line, paras)
 
 
 def pages_table(report):
     pages = report.get("pages") or []
     if not pages:
         return "<h2>Pages auditées</h2>" + NOT_MEASURED % "aucune page dans le rapport."
-    rows = [[e(p.get("url")), page_type(p), page_note(p),
-             e(coverage(p.get("score"))), str(len(p.get("findings") or [])), remark(p)] for p in pages]
+    rows = [['<a href="#page-%d">%s</a>' % (i, e(p.get("url"))), page_type(p),
+             '<span class="note">%s</span>' % page_note(p),
+             e(coverage(p.get("score"))), str(len(p.get("findings") or [])), remark(p)]
+            for i, p in enumerate(pages, 1)]
     g = (report.get("global") or {}).get("score")
-    rows.append(["Note globale (moyenne)", "", "%d/100" % g if g is not None else "—", "", "", ""])
+    rows.append(["Note globale (moyenne)", "", '<span class="note">%s</span>' % ("%d/100" % g if g is not None else "—"), "", "", ""])
     return "<h2>Pages auditées</h2>" + table(
         ["Page", "Type", "Note", "Critères notés", "Constats", "Remarque"], rows, plain=False)
 
@@ -262,19 +289,33 @@ def robots(report):
     return out
 
 
+def finding_html(f):
+    """The fix stays visible; the proof and the code to paste sit behind toggles."""
+    out = '<article class="finding"><h4>%s <small>%s</small></h4>' % (e(f.get("title")), e(f.get("id")))
+    if f.get("fix"):
+        out += "<p>%s</p>" % e(f["fix"])
+    out += "<div>" + toggle("Preuve", "<small>%s</small><p>%s</p>" % (
+        {"mesuré": "Mesuré par un script", "jugé": "Jugé à la lecture de la page"}.get(
+            f.get("evidence_type"), e(f.get("evidence_type"))), e(f.get("evidence"))))
+    if f.get("fix_code"):
+        out += toggle("Code du correctif", '<button type="button" data-copy hidden>Copier le code</button>'
+                      "<pre><code>%s</code></pre>" % e(f["fix_code"]), "code")
+    return out + "</div></article>"
+
+
 def findings_html(findings):
+    """One group per severity, worst first; the "faible" group starts closed."""
     if not findings:
         return "<p>Aucun constat.</p>"
-    order = {s: i for i, s in enumerate(SEVERITIES)}
+    css = dict(zip(SEVERITIES, ("critical", "high", "medium", "low")))
+    others = [x for x in dict.fromkeys(str(f.get("severity") or "") for f in findings) if x not in css]
     out = ""
-    for f in sorted(findings, key=lambda f: order.get(f.get("severity"), len(order))):
-        sev = str(f.get("severity") or "")
-        out += "<h3>%s — %s · %s</h3>" % (e(sev[:1].upper() + sev[1:]), e(f.get("id")), e(f.get("title")))
-        out += "<p><strong>Preuve</strong> (%s) : %s</p>" % (e(f.get("evidence_type")), e(f.get("evidence")))
-        if f.get("fix"):
-            out += "<p><strong>Correctif</strong> : %s</p>" % e(f["fix"])
-        if f.get("fix_code"):
-            out += "<pre><code>%s</code></pre>" % e(f["fix_code"])
+    for sev in list(SEVERITIES) + others:
+        items = [f for f in findings if str(f.get("severity") or "") == sev]
+        if items:
+            out += '<details class="group %s"%s><summary><h3>%s <span>%d</span></h3></summary>%s</details>' % (
+                css.get(sev, "low"), "" if sev == "faible" else " open", e(sev[:1].upper() + sev[1:]) or "Autre",
+                len(items), "".join(finding_html(f) for f in items))
     return out
 
 
@@ -302,12 +343,17 @@ def facts_table(facts):
     hosts = list(dict.fromkeys(urlsplit(src).hostname or src for src in facts.get("iframes") or []))
     if hosts:
         rows.append(["Contenu dans un cadre externe", "%s — non lu" % e(", ".join(hosts))])
-    return "<h4>Faits mesurés</h4>" + table(["Élément", "Relevé"], rows)
+    return toggle("Faits mesurés", table(["Élément", "Relevé"], rows), "facts")
 
 
 def page_section(page):
     score = page.get("score")
-    out = "<h2>Page : %s</h2><p>Type : %s." % (e(page.get("url")), page_type(page))
+    note = page_note(page)
+    out = "<h2>Page : %s</h2>" % e(short(page.get("url")))
+    out += '<div class="page-grid"><aside>'
+    if note.endswith("/100"):
+        out += '<div class="page-score">%s<small>/100</small></div>' % note[:-4]
+    out += "<p>Type : %s." % page_type(page)
     if score is None:
         out += " Page non notée : %s.</p>" % e(unjudged_reason(page))
     elif score.get("blocked"):
@@ -317,20 +363,17 @@ def page_section(page):
         why = why_no_score(score)
         out += " %s (%s).</p>" % (e(why[:1].upper() + why[1:]), e(coverage(score)))
     else:
-        out += " Note : <strong>%d/100</strong>, sur %s.</p>" % (score["score"], e(coverage(score)))
+        out += " Noté sur %s.</p>" % e(coverage(score))
         if score.get("capped"):
             out += "<p>Note plafonnée à 59 : critère bloquant en échec (%s).</p>" % e(
                 ", ".join(score.get("vetoes") or []))
-        dims = score.get("dimensions") or {}
-        order = list(DIMENSIONS)  # grid order C O R E Exp Ept A T, not the calculator's alphabetical one
-        rows = [["%s (%s)" % (DIMENSIONS.get(k, e(k)), e(k)), "%d/100" % v]
-                for k, v in sorted(dims.items(), key=lambda kv: order.index(kv[0]) if kv[0] in order else 99)]
-        rows.append(["Note de la page", "%d/100" % score["score"]])
-        out += table(["Dimension", "Note"], rows, plain=False)
+        out += bars(score.get("dimensions") or {})
     if score and score.get("not_measured"):
         out += "<p><em>Non mesuré</em> (hors note) : %s.</p>" % e(", ".join(score["not_measured"]))
-    out += facts_table(page.get("facts") or {})
-    return out + "<h4>Constats</h4>" + findings_html(page.get("findings") or [])
+    findings = page.get("findings") or []
+    return out + "<p>%s</p>%s</aside><div><div class=\"bar-tools\"><h4>Constats</h4>%s</div>%s</div></div>" % (
+        link(page.get("url")), facts_table(page.get("facts") or {}), ALL_PROOFS if findings else "",
+        findings_html(findings))
 
 
 def authority(report):
@@ -349,19 +392,30 @@ def authority(report):
     return out + findings_html(auth.get("findings") or [])
 
 
+def cited_kind(question):
+    """CSS class of a citation level; empty when the site is not cited."""
+    return {"page auditée": "page", "domaine": "site", "sous-domaine": "site"}.get(question.get("cited"), "")
+
+
 def citation(report):
     test = report.get("citation_test") or {}
     questions = test.get("questions") or []
     out = "<h2>Test de citation</h2>"
     if not questions:
         return out + NOT_MEASURED % "aucune question n'a été posée à un moteur de réponse."
-    pages = sum(1 for q in questions if q.get("cited") == "page auditée")
-    site = sum(1 for q in questions if q.get("cited") in ("page auditée", "domaine", "sous-domaine"))
-    out += ("<p>Moteur interrogé : %s. <strong>Pages auditées citées : %d sur %d questions ; site cité "
-            "(page auditée, domaine ou sous-domaine) : %d</strong>.</p>" % (e(test.get("engine")), pages, len(questions), site))
-    return out + table(["Question", "Cité", "Sources de la réponse"], [
-        [e(q.get("question")), e(q.get("cited")), "<br>".join(e(s) for s in q.get("sources") or [])]
-        for q in questions])
+    kinds = [cited_kind(q) for q in questions]
+    out += ('<p class="lead"><strong>Pages auditées citées : %d sur %d questions ; site cité '
+            "(page auditée, domaine ou sous-domaine) : %d</strong>.</p><p>Moteur interrogé : %s.</p>" % (
+                kinds.count("page"), len(questions), sum(1 for k in kinds if k), e(test.get("engine"))))
+    out += '<div class="squares" aria-hidden="true">%s</div>' % "".join(
+        '<i class="%s"></i>' % k for k in sorted(kinds, key=["page", "site", ""].index))
+    for q, kind in zip(questions, kinds):
+        sources = q.get("sources") or []
+        out += '<article class="question"><h4>%s</h4><span class="cited %s">%s</span>%s</article>' % (
+            e(q.get("question")), kind, {"non": "non cité"}.get(q.get("cited"), e(q.get("cited"))),
+            toggle("%d source%s" % (len(sources), "s" * (len(sources) > 1)),
+                   "<ul>%s</ul>" % "".join("<li>%s</li>" % link(x) for x in sources)) if sources else "")
+    return out
 
 
 def actions(report):
@@ -369,9 +423,10 @@ def actions(report):
     out = "<h2>Plan d'action</h2>"
     if not items:
         return out + NOT_MEASURED % "aucune action n'a été retenue."
-    return out + table(["Priorité", "Action", "Pages concernées", "Effort"], [
-        [e(a.get("priority")), e(a.get("title")), "<br>".join(e(p) for p in a.get("pages") or []), e(a.get("effort"))]
-        for a in items])
+    return out + '<ol class="actions">%s</ol>' % "".join(
+        "<li><b>%s</b><strong>%s</strong><small>Effort : %s<br>%s</small></li>" % (
+            e(a.get("priority")), e(a.get("title")), e(a.get("effort")),
+            "<br>".join(e(short(p)) for p in a.get("pages") or [])) for a in items)
 
 
 def method(report):
@@ -396,35 +451,43 @@ def method(report):
 def render(report, css):
     """Complete HTML document; every value from the report is escaped."""
     name = report.get("brand") or report.get("domain") or ""
-    body = "".join([synthesis(report), pages_table(report), robots(report),
-                    "".join(page_section(p) for p in report.get("pages") or []),
-                    authority(report), citation(report), actions(report), method(report)])
+    pages = report.get("pages") or []
+    parts = [("synthese", "Synthèse", synthesis(report)), ("actions", "Plan d'action", actions(report)),
+             ("pages", "Pages auditées", pages_table(report))]
+    parts += [("page-%d" % i, "/" + short(p.get("url")).partition("/")[2], page_section(p))
+              for i, p in enumerate(pages, 1)]
+    parts += [("citation", "Test de citation", citation(report)), ("robots", "Robots IA", robots(report)),
+              ("autorite", "Autorité", authority(report)), ("methode", "Méthode et limites", method(report))]
+    nav = "".join('<a href="#%s">%s</a>' % (key, e(label)) for key, label, _ in parts)
+    body = "".join('<section id="%s"%s>%s</section>' % (key, ' class="page"' if key.startswith("page-") else "", html)
+                   for key, _, html in parts)
     return """<!DOCTYPE html>
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Audit GEO — %s</title>
-<meta name="claude:search" content="Rapport d'audit GEO du site %s : visibilité dans les moteurs de réponse IA. Note globale, notes des pages sur la grille CORE-EEAT, accès des robots IA, constats avec preuve et correctif, plan d'action. Rapport imprimable à couverture bleu marine.">
+<meta name="claude:search" content="Rapport d'audit GEO du site %s : visibilité dans les moteurs de réponse IA. Note globale, notes des pages sur la grille CORE-EEAT, accès des robots IA, constats avec correctif et preuve à déplier, plan d'action. Couverture vert profond avec la note en très grand et une barre par dimension.">
 <style>
 %s
 </style>
 <style>
 @page {
-  @bottom-center { content: "Audit GEO"; font-family: 'Inter', sans-serif; font-size: 7.5pt; color: #94a3b8; }
-  @bottom-right { content: "Page " counter(page) " sur " counter(pages); font-family: 'Inter', sans-serif; font-size: 7.5pt; color: #94a3b8; }
+  @bottom-center { content: "Audit GEO"; font-family: system-ui, sans-serif; font-size: 7.5pt; color: #51635d; }
+  @bottom-right { content: "Page " counter(page) " sur " counter(pages); font-family: system-ui, sans-serif; font-size: 7.5pt; color: #51635d; }
 }
 </style>
 </head>
 <body>
 %s
-<div id="content">
+<nav aria-label="Sections du rapport">%s</nav>
+<main id="content">
 %s
-</div>
+</main>
 %s
 </body>
 </html>
-""" % (e(name), e(report.get("domain")), css, cover(report), body, SCRIPT)
+""" % (e(name), e(report.get("domain")), css, cover(report), nav, body, SCRIPT)
 
 
 def chrome(lookup):
@@ -451,7 +514,7 @@ def main(argv=None, lookup=shutil.which):
         return 0
     pdf = out / "rapport.pdf"
     pdf.unlink(missing_ok=True)  # an old PDF must not pass for this one if Chrome fails
-    # Flags of geo-seo-claude/skills/geo-report-pdf step 4; the time budget lets the colouring script run.
+    # Flags of geo-seo-claude/skills/geo-report-pdf step 4; the time budget lets the inline script run.
     done = subprocess.run([exe, "--headless=new", "--disable-gpu", "--no-sandbox",
                            "--print-to-pdf=%s" % pdf.resolve(), "--print-to-pdf-no-header", "--no-pdf-header-footer",
                            "--virtual-time-budget=5000", page.resolve().as_uri()],

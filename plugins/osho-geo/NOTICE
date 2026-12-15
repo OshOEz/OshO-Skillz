@@ -68,26 +68,15 @@ REF = skills/geo-audit/references (relative to this plugin).
        Rewritten as ssr_hint(html): exact root ids app, root, __next,
        __nuxt; "client" when a root holds under 200 characters of text and
        the rest of the body under 200.
-     templates/geo-report-style.css      -> skills/geo-audit/assets/rapport.css
-       Content kept, except the Google Fonts @import, removed so that
-       opening the report or printing the PDF calls no third party (the
-       font stacks fall back to system fonts); a block "osho-geo additions" is appended at the end:
-       table.plain keeps an ordinary last row (the upstream rule styles
-       every table's last row as a total); code blocks wrap long lines
-       (white-space: pre-wrap; overflow-wrap: anywhere).
      templates/geo-report-template.html  -> S/render.py
-       No pandoc: render.py builds the HTML itself with the template's
-       structure, ids and classes (#cover-section, .geo-score-badge,
-       .cover-meta-grid, #content). Text in French; the stylesheet is
-       inlined in a <style> tag; footer "Audit GEO" and "Page n sur N"
-       without the brand name; meta claude:search added. Inline script:
-       severity read from the French word that opens the h3 (critique,
-       élevé, moyen, faible), code blocks keep their dark ground, the
-       score regex no longer uses "$", page breaks before each page
-       section and the action plan. A page set aside by score.py says
-       why; a page typed "autre" shows its French profile label; the
-       citation test shows "page auditée", "domaine", "sous-domaine" or
-       "non" per question, with the totals above the table.
+     templates/geo-report-style.css      -> skills/geo-audit/assets/rapport.css
+       Starting point only. Kept: the overall structure (cover with a
+       score badge and a figure row, then the content), its ids and class
+       names (#cover-section, .geo-score-badge, .cover-meta-grid,
+       #content) and the score bands. The stylesheet, the page layout
+       and the inline script are rewritten: no pandoc, French text, light
+       and dark themes, system fonts (no third-party call), proofs and
+       fix code behind toggles, a print sheet that opens them all.
 
 
 3. ayrank-skills
