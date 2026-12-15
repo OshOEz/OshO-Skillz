@@ -91,6 +91,13 @@ def test_found_by_content_not_by_address():
     assert chatgpt.best(bodies[:1]) == (None, {"queries": [], "read": [], "cited": []})
 
 
+def test_pictures_of_the_service_are_not_sources():
+    items = [{"url": "https://images.openai.com/static-rsc/x", "title": ""}, {"url": "https://exemple.fr/a", "title": "A"},
+             {"url": "https://openai.com/policies", "title": "Policies"}]
+    assert urls(chatgpt.parse(json.dumps({"content_references": items}))["cited"]) == [
+        "https://exemple.fr/a", "https://openai.com/policies"]
+
+
 def test_cut_address_is_compared_with_the_pages_read():
     text = json.dumps({"search_result_groups": [{"entries": [{"url": "https://exemple.fr/combles", "title": "Combles"}]}],
                        "content_references": [{"url": "https://exemple.fr/comb", "title": "exemple.fr"}]})

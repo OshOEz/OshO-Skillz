@@ -233,7 +233,7 @@ def test_code_blocks_wrap():
 def test_iframe_hosts_in_facts():
     r = report()
     r["pages"][0]["facts"]["iframes"] = ["https://app.exemple.fr/a", "https://app.exemple.fr/b",
-                                         "https://cartes.exemple.net/x"]
+                                         "https://cartes.exemple.net/x", "https://www.googletagmanager.com/ns.html?id=1"]
     out = render.render(r, CSS)
     assert ("<td>Contenu dans un cadre externe</td><td>app.exemple.fr, cartes.exemple.net — non lu</td>"
             in section(out, PAGE)), section(out, PAGE)
@@ -298,6 +298,26 @@ def test_unread_answer_is_not_a_miss():
     for q in r["chatgpt"]["questions"]:
         q.update(cited_level=None, read_level=None, read=[], cited=[], queries=[])
     assert "site cité par ChatGPT" not in render.render(r, CSS), "nothing read, no figure on the cover"
+
+
+def test_action_on_many_pages_folds_them():
+    r = report()
+    r["actions"] = [{"priority": 1, "title": "A", "pages": ["https://exemple.fr/%d" % i for i in range(5)]},
+                    {"priority": 2, "title": "B", "pages": ["https://exemple.fr/x/seule"]}]
+    plan = section(render.render(r, CSS), "Plan d'action")
+    assert "<summary>5 pages</summary>" in plan and plan.count("<details") == 1 and "exemple.fr/x/seule" in plan, plan
+
+
+def test_nav_names_the_last_part_of_the_address():
+    out = render.render(report(), CSS)
+    nav = out[out.index("<nav"):out.index("</nav>")]
+    assert ">/isolation-combles</a>" in nav and ">/</a>" in nav, nav
+
+
+def test_pdf_leaves_the_code_to_the_page():
+    out = render.render(report(), CSS)
+    assert ".low .proof, .proof.code { display: none; }" in out
+    assert '<p class="print-only">' in section(out, "Méthode et limites")
 
 
 def test_searches_without_a_page_read():

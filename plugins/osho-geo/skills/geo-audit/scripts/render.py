@@ -371,7 +371,8 @@ def facts_table(facts):
     if hint in ("client", "server"):
         rows.append(["Rendu du contenu", "dans le navigateur, absent du HTML servi" if hint == "client"
                      else "présent dans le HTML servi"])
-    hosts = list(dict.fromkeys(urlsplit(src).hostname or src for src in facts.get("iframes") or []))
+    hosts = list(dict.fromkeys(urlsplit(src).hostname or src for src in facts.get("iframes") or []
+                               if "googletagmanager.com" not in src))  # a tracker, not content
     if hosts:
         rows.append(["Contenu dans un cadre externe", "%s — non lu" % e(", ".join(hosts))])
     return toggle("Faits mesurés", table(["Élément", "Relevé"], rows), "facts")
@@ -521,8 +522,8 @@ def chatgpt(report):
         quoted = {p.get("url") for p in cited}
         missed = Counter(p.get("url") for p in read if p.get("own") and p.get("url") not in quoted)
         if missed:
-            out += ("<h4>Lues chez vous, jamais citées</h4><p>ChatGPT connaît ces pages et ne les retient pas : ce sont "
-                    "les premières à retravailler.</p><ul>%s</ul>" % "".join(
+            out += ("<h4>Lues chez vous, jamais citées</h4><p>ChatGPT a ouvert ces pages sans les retenir : vérifiez "
+                    "qu'elles répondent clairement à la question posée.</p><ul>%s</ul>" % "".join(
                         "<li>%s, lue pour %d question%s</li>" % (link(u), n, "s" * (n > 1))
                         for u, n in missed.most_common(10)))
     out += "<h4>Question par question</h4>"
@@ -556,10 +557,14 @@ def actions(report):
     out = "<h2>Plan d'action</h2>"
     if not items:
         return out + NOT_MEASURED % "aucune action n'a été retenue."
-    return out + '<ol class="actions">%s</ol>' % "".join(
-        "<li><b>%s</b><strong>%s</strong><small>Effort : %s<br>%s</small></li>" % (
+    cards = ""
+    for a in items:
+        pages = [e(short(p)) for p in a.get("pages") or []]
+        listed = "<br>".join(pages)
+        cards += "<li><b>%s</b><strong>%s</strong><div><small>Effort : %s</small>%s</div></li>" % (
             e(a.get("priority")), e(a.get("title")), e(a.get("effort")),
-            "<br>".join(e(short(p)) for p in a.get("pages") or [])) for a in items)
+            toggle("%d pages" % len(pages), listed) if len(pages) > 3 else "<small>%s</small>" % listed)
+    return out + '<ol class="actions">%s</ol>' % cards
 
 
 def method(report):
@@ -572,7 +577,9 @@ def method(report):
            "<li><strong>non mesuré</strong> : aucune source disponible ne permet de l'observer ; le critère est "
            "retiré de la note et listé.</li></ul>"
            "<p>Un critère bloquant en échec plafonne la note de la page à 59 ; deux critères bloquants en échec "
-           "remplacent la note par « Bloquant ».</p>")
+           "remplacent la note par « Bloquant ».</p>"
+           "<p class=\"print-only\">Version PDF : le code prêt à coller et les preuves des constats faibles sont dans "
+           "la version en ligne du rapport.</p>")
     limits = [e(x) for x in report.get("limits") or []]
     errors = ((report.get("domain_facts") or {}).get("errors")) or []
     limits += ["contrôle du domaine en échec, %s : %s" % (e(x.get("step")), e(x.get("message"))) for x in errors]
@@ -587,7 +594,7 @@ def render(report, css, pdf=False):
     pages = report.get("pages") or []
     parts = [("synthese", "Synthèse", synthesis(report)), ("actions", "Plan d'action", actions(report)),
              ("pages", "Pages auditées", pages_table(report))]
-    parts += [("page-%d" % i, "/" + short(p.get("url")).partition("/")[2], page_section(p))
+    parts += [("page-%d" % i, "/" + short(p.get("url")).partition("/")[2].rpartition("/")[2], page_section(p))
               for i, p in enumerate(pages, 1)]
     parts += [("citation", "Êtes-vous cité ?", citation(report)), ("chatgpt", "Coulisses de ChatGPT", chatgpt(report)),
               ("robots", "Robots IA", robots(report)),
