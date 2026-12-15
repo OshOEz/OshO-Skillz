@@ -5,12 +5,14 @@ Usage:
   python3 assemble.py <audit-dir> --editorial <editorial.json>   -> <audit-dir>/report.json
 Facts, scores and findings are copied from the files as they are; the global score is computed here, and so is
 "cited" of each citation-test question, from its sources: "page auditée", "domaine", "sous-domaine" or "non".
+moteurs/*.json (see engines.py) become "engines", in the same form, in the order of engines.py.
 chatgpt.json (see chatgpt.py), when there, becomes "chatgpt" with the site's level among the pages cited and read.
 editorial.json gives only brand, domain, date, summary, authority, citation_test, chatgpt_notes, actions, limits.
 Standard library only.
 """
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
@@ -20,6 +22,7 @@ sys.path.insert(0, str(HERE))
 import sample  # noqa: E402
 from score import aggregate  # noqa: E402
 
+ENGINES = ("google-apercu", "google-ia", "perplexity", "gemini", "grok", "mistral", "duckduckgo", "meta")
 EDITORIAL = ("brand", "domain", "date", "summary", "authority", "citation_test", "actions", "limits")
 
 
@@ -49,8 +52,14 @@ def page(folder):
             "score": score, "facts": facts, "findings": findings}
 
 
+TRACKERS = re.compile(r"^(utm_|gad_|gclid|gbraid|wbraid|fbclid|msclkid|mc_[ce]id)", re.I)
+
+
 def _bare(url):
-    return urldefrag(url)[0].rstrip("/")
+    """Same page, same text: without scheme, www, fragment, tracking parameters nor final slash."""
+    address, _, query = re.sub(r"^https?://(www\.)?", "", urldefrag(url)[0], flags=re.I).partition("?")
+    kept = "&".join(x for x in query.split("&") if x and not TRACKERS.match(x))
+    return address.rstrip("/") + ("?" + kept if kept else "")
 
 
 def _host(url):
@@ -67,11 +76,12 @@ def cited(sources, audited, domain):
     domain = _host("https://" + domain)
     levels = ["non"]
     for src in sources:
+        located = not (isinstance(src, dict) and src.get("exact") is False)  # else only its site is known
         src = src.get("url") if isinstance(src, dict) else src
         if not isinstance(src, str):  # a source without a URL string cites nothing
             continue
         host = _host(src)
-        if _bare(src) in audited:
+        if located and _bare(src) in audited:
             levels.append("page auditée")
         elif domain and host == domain:
             levels.append("domaine")
@@ -82,6 +92,40 @@ def cited(sources, audited, domain):
 
 def _dicts(value):
     return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _words(title):
+    """A title as Google may reshape it: case, punctuation and separators do not count."""
+    return re.sub(r"[\W_]+", " ", str(title or "")).strip().casefold()
+
+
+def _titles(facts):
+    onpage = facts.get("onpage") or {}
+    return [onpage.get("title")] + list((onpage.get("headings") or {}).get("h1") or [])
+
+
+def _forms(title, host):
+    """(the whole title, the same without the site's name that pages or Google add at its end, or None)"""
+    parts = re.split(r"\s+[-–—|·]\s+", str(title or ""))
+    brand = host.split(".")[-2] if host.count(".") else host
+    named = len(parts) > 1 and brand in _words(parts[-1]).split()
+    return _words(title), (_words(" ".join(parts[:-1])) if named else "") or None
+
+
+def _located(sources, titles):
+    """Google gives a source's site and title, not its address: an audited page is recognised by both."""
+    out = []
+    for p in sources:
+        if p.get("exact") is False:
+            cut, site = str(p.get("title") or "").rstrip().endswith(("...", "…")), _host(str(p.get("url")))
+            whole, short = _forms(p.get("title"), site)
+            # Never short against short: "Tarifs - Exemple Pro" is not "Tarifs - Exemple Particuliers".
+            same = {url for host, title, shorter, url in titles if whole and host == site and (
+                whole in (title, shorter) or short == title or cut and len(whole) > 15 and title.startswith(whole))}
+            if len(same) == 1:  # two audited pages with the same title: no telling which
+                p = dict(p, url=same.pop(), exact=True)
+        out.append(p)
+    return out
 
 
 def build(audit_dir, editorial):
@@ -103,16 +147,29 @@ def build(audit_dir, editorial):
     if test.get("questions"):
         report["citation_test"] = dict(test, questions=[dict(q, cited=level(q.get("sources")))
                                                         for q in _dicts(test["questions"])])
-    chat = _read(audit / "chatgpt.json", "chatgpt", dict, None, domain_errors)
-    if chat:
+    titles = [(_host(p["url"]),) + _forms(title, _host(p["url"])) + (p["url"],) for p in pages
+              for title in _titles(p["facts"]) if _words(title)]
+
+    def answers(chat):
         questions = []
         for q in _dicts(chat.get("questions")):
-            read, kept = ([dict(p, own=level([p]) != "non") for p in _dicts(q.get(key))] for key in ("read", "cited"))
+            read, kept = ([dict(p, own=level([p]) != "non") for p in _located(_dicts(q.get(key)), titles)]
+                          for key in ("read", "cited"))
             # Nothing at all: the answer was not read, which is not "not cited".
             seen = bool(read or kept or q.get("queries"))
-            questions.append(dict(q, read=read, cited=kept, cited_level=level(kept) if seen else None,
-                                  read_level=level(read) if seen else None))
-        report["chatgpt"] = dict(chat, notes=editorial.get("chatgpt_notes") or [], questions=questions)
+            # An engine that gave no AI answer to this question: a fact, kept apart from a failed reading.
+            none = "absent" if q.get("absent") else None
+            questions.append(dict(q, read=read, cited=kept, cited_level=level(kept) if seen else none,
+                                  read_level=level(read) if seen else none))
+        return dict(chat, questions=questions)
+
+    chat = _read(audit / "chatgpt.json", "chatgpt", dict, None, domain_errors)
+    if chat:
+        report["chatgpt"] = dict(answers(chat), notes=editorial.get("chatgpt_notes") or [])
+    files = sorted((audit / "moteurs").glob("*.json"), key=lambda f: (ENGINES.index(f.stem) if f.stem in ENGINES else 99, f.stem))
+    others = [_read(f, f.stem, dict, None, domain_errors) for f in files]
+    if any(others):
+        report["engines"] = [answers(chat) for chat in others if chat]
     report["domain_facts"] = _read(audit / "domain.json", "domain", dict, {}, domain_errors)
     if domain_errors:
         report["domain_facts"]["errors"] = (report["domain_facts"].get("errors") or []) + domain_errors

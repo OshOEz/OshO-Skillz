@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -124,54 +125,240 @@ def test_outline_holds_addresses_only():
                      "[].*.lien: https://autre.example/guide"], lines
 
 
-class FakePage:
-    """Just enough of a page to run ask_all and wait_answer."""
-    def __init__(self, texts):
-        self.texts, self.clock = texts, 0
+class Clock:
+    """Time that only moves when a page waits."""
+    def __init__(self):
+        self.now = 1000.0
 
-    def wait_for_timeout(self, ms):
-        self.clock += ms / 1000
-
-    def locator(self, _):
+    def __enter__(self):
+        self.real, chatgpt.time = chatgpt.time, SimpleNamespace(time=lambda: self.now, sleep=self.move)
         return self
 
-    def inner_text(self):
-        return self.texts(self.clock)
+    def __exit__(self, *_):
+        chatgpt.time = self.real
+
+    def move(self, seconds):
+        self.now += seconds
 
 
-def with_clock(page, call):
-    real = chatgpt.time.time
-    chatgpt.time.time = lambda: page.clock
-    try:
-        return call()
-    finally:
-        chatgpt.time.time = real
+class FakePage:
+    """A tab. `text(t)` is what it shows, `box(t)` whether the message box is there, `gate(t)` whether a terms
+    button is; t counts from the start."""
+    def __init__(self, clock, text=lambda t: "", box=lambda t: True, gate=lambda t: False):
+        self.clock, self.start, self.text, self.box, self.gate = clock, clock.now, text, box, gate
+        self.fronts, self.clicks, self.closed = [], [], False
+        self.label, self.panel = "Refuser", False
+        self.about = "En cliquant, vous acceptez nos conditions d'utilisation"
+
+    def age(self):
+        return self.clock.now - self.start
+
+    def wait_for_timeout(self, ms):
+        self.clock.move(ms / 1000)
+
+    def is_closed(self):
+        return self.closed
+
+    def bring_to_front(self):
+        self.fronts.append(self.age())
+
+    def locator(self, selector):
+        shown = {chatgpt.BOX: self.box, chatgpt.PANEL: lambda t: self.panel}.get(selector, lambda t: True)
+        one = SimpleNamespace(is_visible=lambda: shown(self.age()), inner_text=lambda: self.text(self.age()),
+                              click=lambda timeout: None)
+        one.first = one
+        return one
+
+    def get_by_role(self, role, name):
+        shown = self.gate if any(name.search(x) for x in ("continuer", "refuser", "fermer")) else lambda t: False
+        one = SimpleNamespace(is_visible=lambda: shown(self.age()), click=lambda timeout=0: self.clicks.append(name.pattern),
+                              evaluate=lambda script: self.about, inner_text=lambda: self.label)
+        one.first = one
+        return one
+
+
+def site(**kw):
+    return SimpleNamespace(**dict(dict(name="X", home="https://x.example/", gate=None, retry=None, parse=chatgpt.parse), **kw))
 
 
 def test_a_still_page_is_not_an_answer_yet():
     """The page does not move while ChatGPT searches: the search must have come, or a minute gone."""
-    page = FakePage(lambda t: "Recherche sur le web" if t < 30 else "Réponse")
-    with_clock(page, lambda: chatgpt.wait_answer(page, lambda: page.clock > 32))
-    assert 32 < page.clock < 50, page.clock
-    page = FakePage(lambda t: "Réponse de mémoire")
-    with_clock(page, lambda: chatgpt.wait_answer(page, lambda: None))
-    assert 60 <= page.clock < 70, page.clock
+    for text, found, low, high in ((lambda t: "Recherche sur le web" if t < 30 else "Réponse", lambda p: p.age() > 32, 32, 50),
+                                   (lambda t: "Réponse de mémoire", lambda p: None, 60, 72)):
+        with Clock() as clock:
+            page = FakePage(clock, text)
+            chatgpt.drive([chatgpt.wait_answer(page, lambda: found(page), site(), chatgpt.Desk())], [page])
+            assert low < page.age() < high, page.age()
+
+
+def person(page, clock, desk, ready, stuck, name="X"):
+    try:
+        yield from chatgpt.person(page, site(name=name), desk, ready, stuck)
+        page.result = "ok"
+    except chatgpt.Stop as exc:
+        page.result = str(exc)
+
+
+def silent(call):
+    """Runs `call` without macOS notifications; returns what was said."""
+    real, chatgpt.subprocess = chatgpt.subprocess, SimpleNamespace(Popen=lambda *a: None)
+    said = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(said):
+            call()
+    finally:
+        chatgpt.subprocess = real
+    return said.getvalue()
+
+
+def test_tabs_come_to_the_user_one_at_a_time():
+    """Two tabs stuck at once: the second comes to the front when the first is settled, with its full delay."""
+    with Clock() as clock:
+        desk = chatgpt.Desk()
+        a, b, free = FakePage(clock), FakePage(clock), FakePage(clock)
+        a.until, b.until = 150, 300
+        tasks = [person(p, clock, desk, lambda p=p: p.age() > p.until, lambda: True, n) for p, n in ((a, "A"), (b, "B"))]
+        tasks.append(person(free, clock, desk, lambda: True, lambda: False, "C"))
+        said = silent(lambda: chatgpt.drive(tasks, [a, b, free]))
+    assert len(a.fronts) == len(b.fronts) == 1 and a.fronts[0] < 2 and 150 <= b.fronts[0] < 153, (a.fronts, b.fronts)
+    assert a.result == b.result == free.result == "ok" and not free.fronts, (a.result, b.result)
+    assert said.count("attend une action") == 2, said
+
+
+def test_unanswered_check_stops_that_tab_only():
+    with Clock() as clock:
+        desk = chatgpt.Desk()
+        a, b = FakePage(clock), FakePage(clock)
+        silent(lambda: chatgpt.drive([person(a, clock, desk, lambda: False, lambda: True),
+                                      person(b, clock, desk, lambda: b.age() > 200, lambda: True)], [a, b]))
+    assert "sans réponse" in a.result and b.result == "ok" and desk.front is None, (a.result, b.result)
+
+
+def test_terms_are_never_accepted_for_the_user():
+    """A terms button that shows after the question: the tab comes to the front, nothing is clicked."""
+    gate = chatgpt.re.compile("^continuer$", chatgpt.re.I)
+    with Clock() as clock:
+        page = FakePage(clock, lambda t: "Réponse" if t > 70 else "Conditions", gate=lambda t: 4 <= t < 60)
+        silent(lambda: chatgpt.drive([chatgpt.wait_answer(page, lambda: page.age() > 75, site(gate=gate), chatgpt.Desk())], [page]))
+    assert page.fronts and 60 < page.age() < 100 and page.clicks == [], (page.fronts, page.clicks, page.age())
+
+
+def test_wall_wordings():
+    for text, wall in (("Connectez-vous pour continuer à utiliser X", True), ("Sign in to continue", True),
+                       ("Connectez-vous ou créez un compte pour l\u2019envoyer. Votre prompt est enregistré", True),
+                       ("Connectez-vous pour enregistrer l'activité", False), ("Se connecter", False)):
+        assert bool(chatgpt.WALL.search(text)) == wall, text
+
+
+def test_sign_in_wall_is_handed_to_the_user():
+    with Clock() as clock:
+        page, result = FakePage(clock, lambda t: "Réponse. Connectez-vous pour enregistrer" if t < 10 else
+                                "Connectez-vous pour continuer à utiliser X"), []
+
+        def task():
+            try:
+                yield from chatgpt.wait_answer(page, lambda: None, site(), chatgpt.Desk())
+            except chatgpt.Stop as exc:
+                result.append(str(exc))
+        silent(lambda: chatgpt.drive([task()], [page]))
+    assert page.fronts and page.fronts[0] >= 10 and "connexion demandée" in result[0] and page.clicks == [], (page.fronts, result)
+
+
+def test_only_terms_hold_the_tab_and_only_cookies_are_refused():
+    gate = chatgpt.re.compile("^continuer$", chatgpt.re.I)
+    with Clock() as clock:
+        page = FakePage(clock, gate=lambda t: True)
+        assert chatgpt.at_gate(page, site(gate=gate)) and not chatgpt.refuse_cookies(page) and page.clicks == []
+        page.about = "Reprendre votre lecture ?"
+        assert not chatgpt.at_gate(page, site(gate=gate)) and not chatgpt.refuse_cookies(page) and page.clicks == []
+        page.about = "Nos conditions d'utilisation et nos cookies"
+        assert not chatgpt.refuse_cookies(page) and page.clicks == []
+        page.about = "Cookies et politique de confidentialité"
+        assert not chatgpt.refuse_cookies(page) and page.clicks == []
+        page.label = "Refuser les cookies non essentiels"
+        assert chatgpt.refuse_cookies(page) and len(page.clicks) == 1
+        page.about, page.label = "Nous utilisons des cookies pour mesurer l'audience", "Refuser"
+        assert chatgpt.refuse_cookies(page) and len(page.clicks) == 2
+
+
+def test_enter_never_presses_a_panel():
+    """A panel takes the focus while the question is typed, or shows "Fermer" beside its terms."""
+    pressed = []
+    with Clock() as clock:
+        page = FakePage(clock, gate=lambda t: True)
+        page.goto = lambda url, wait_until: None
+        page.on = page.remove_listener = lambda *a: None
+        page.keyboard = SimpleNamespace(insert_text=lambda text: None, press=pressed.append)
+        page.evaluate = lambda script: False
+        got = []
+
+        def task():
+            got.append((yield from chatgpt.ask(page, "q", False, site(), chatgpt.Desk())))
+        silent(lambda: chatgpt.drive([task()], [page]))
+    assert pressed == [] and page.clicks == [] and got[0][0] is None, (pressed, page.clicks, got)
+
+
+def test_answer_already_there_survives_the_wall():
+    with Clock() as clock:
+        page = FakePage(clock, lambda t: "Réponse. Connectez-vous pour continuer")
+        chatgpt.drive([chatgpt.wait_answer(page, lambda: "v", site(), chatgpt.Desk())], [page])
+    assert not page.fronts and page.age() < 20, (page.fronts, page.age())
+
+
+def test_closed_tab_is_said_in_french():
+    def ask(page, question, signed_in, site, desk):
+        yield 0
+        page.closed = True
+        raise RuntimeError("Target page, context or browser has been closed")
+    with Clock() as clock, tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+        out, errors = Path(tmp, "c.json"), {}
+        chatgpt.drive([chatgpt.collect(FakePage(clock), ["q"], out, site(ask=ask), chatgpt.Desk(), errors=errors)])
+        saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["error"] == errors[out] == "onglet fermé", saved
+
+
+def test_resume_in_another_mode_keeps_the_answers():
+    old = {"engine": "X", "mode": "sans compte", "error": "onglet fermé", "questions": [{"question": "q1", "found_at": "u"}]}
+    asked, errors = [], {}
+    with Clock(), tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp, "c.json")
+        out.write_text(json.dumps(old), encoding="utf-8")
+        chatgpt.drive([chatgpt.collect(None, ["q1", "q2"], out, site(ask=answering(asked, None)), chatgpt.Desk(),
+                                       resume=True, mode="API", errors=errors)])
+        saved = json.loads(out.read_text(encoding="utf-8"))
+    assert asked == [] and saved == old and "sans --resume" in errors[out], (saved, errors)
+
+
+def test_slow_tab_does_not_hold_the_others():
+    """Side by side, not one after the other."""
+    def work(page, seconds):
+        for _ in range(10):
+            yield seconds
+        page.end = page.age()
+    with Clock() as clock:
+        a, b = FakePage(clock), FakePage(clock)
+        chatgpt.drive([work(a, 1), work(b, 5)], [a, b])
+    assert a.end < 12 and b.end < 52, (a.end, b.end)
+
+
+def answering(asked, answer):
+    def ask(page, question, signed_in, site, desk):
+        asked.append(question)
+        yield 0
+        return answer
+    return ask
 
 
 def test_stops_after_two_unread_questions():
-    empty = {"queries": [], "read": [], "cited": []}
-    asked, result = [], {"questions": []}
-    real = chatgpt.ask
-    chatgpt.ask = lambda page, question, signed_in: (asked.append(question), (None, dict(empty), []))[1]
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, Path(tmp, "c.json"))
-        raise AssertionError("must stop")
-    except chatgpt.Stop:
-        pass
-    finally:
-        chatgpt.ask = real
-    assert len(asked) == 4 and [q["found_at"] for q in result["questions"]] == [None, None], (asked, result)
+    asked = []
+    unread = (None, {"queries": [], "read": [], "cited": []}, [])
+    with Clock() as clock, tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp, "c.json")
+        chatgpt.drive([chatgpt.collect(FakePage(clock), ["q1", "q2", "q3"], out, site(
+            retry=" Cherche sur le web.", ask=answering(asked, unread)), chatgpt.Desk())])
+        saved = json.loads(out.read_text(encoding="utf-8"))
+    assert len(asked) == 4 and "deux questions" in saved["error"], (asked, saved)
+    assert [q["found_at"] for q in saved["questions"]] == [None, None], saved
 
 
 def test_resume_asks_only_what_is_missing():
@@ -179,24 +366,22 @@ def test_resume_asks_only_what_is_missing():
     old = {"mode": "sans compte", "questions": [
         {"question": "q1", "found_at": "u", "read": [{"url": "https://exemple.fr/"}]}, {"question": "q2", "found_at": None}]}
     asked = []
-    real = chatgpt.ask
-    chatgpt.ask = lambda page, question, signed_in: (asked.append(question), (
-        "v", {"queries": [], "read": [{"url": "https://exemple.fr/", "title": ""}], "cited": []}, []))[1]
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp, "c.json")
-            out.write_text(json.dumps(old), encoding="utf-8")
-            kept = chatgpt.already_read(out, "sans compte")
-            assert chatgpt.already_read(out, "connecté") == {} == chatgpt.already_read(Path(tmp, "absent"), "connecté")
-            for broken in ("[1]", "{", '{"mode": "sans compte"}', '{"mode": "sans compte", "questions": ["x"]}'):
-                Path(tmp, "b.json").write_text(broken, encoding="utf-8")
-                assert chatgpt.already_read(Path(tmp, "b.json"), "sans compte") == {}, broken
-            result = {"questions": []}
-            chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, out, kept)
-    finally:
-        chatgpt.ask = real
+    answer = ("v", {"queries": [], "read": [{"url": "https://exemple.fr/", "title": ""}], "cited": []}, [])
+    with Clock() as clock, tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp, "c.json")
+        out.write_text(json.dumps(old), encoding="utf-8")
+        kept = chatgpt.already_read(out, "sans compte")
+        assert chatgpt.already_read(out, "connecté") == {} == chatgpt.already_read(Path(tmp, "absent"), "connecté")
+        for broken in ("[1]", "{", '{"mode": "sans compte"}', '{"mode": "sans compte", "questions": ["x"]}'):
+            Path(tmp, "b.json").write_text(broken, encoding="utf-8")
+            assert chatgpt.already_read(Path(tmp, "b.json"), "sans compte") == {}, broken
+        assert list(kept) == ["q1"], kept
+        chatgpt.drive([chatgpt.collect(FakePage(clock), ["q1", "q2", "q3"], out, site(ask=answering(asked, answer)),
+                                       chatgpt.Desk(), resume=True)])
+        result = json.loads(out.read_text(encoding="utf-8"))
     assert asked == ["q2", "q3"], asked
     assert [(q["question"], q["found_at"]) for q in result["questions"]] == [("q1", "u"), ("q2", "v"), ("q3", "v")], result
+    assert result["error"] is None, result
 
 
 def test_unfinished_run_says_so():
@@ -206,11 +391,11 @@ def test_unfinished_run_says_so():
         out.write_text('{"error": null, "questions": [{"question": "hier"}]}', encoding="utf-8")
         sys.modules["playwright"] = None  # the import fails, as without Playwright
         try:
-            result = chatgpt.run(["q"], out, False)
+            error = chatgpt.run(["q"], out, False)
         finally:
             del sys.modules["playwright"]
         saved = json.loads(out.read_text(encoding="utf-8"))
-    assert result["error"] and saved["error"] and saved["questions"] == [] and saved["asked"] == 1, saved
+    assert error and saved["error"] == error and saved["questions"] == [] and saved["asked"] == 1, saved
 
 
 if __name__ == "__main__":

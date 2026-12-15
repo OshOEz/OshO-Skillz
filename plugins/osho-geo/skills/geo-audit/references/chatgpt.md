@@ -6,15 +6,15 @@
 
 | Mode | Commande | Ce qu'on obtient |
 |---|---|---|
-| Sans compte (par défaut) | `uv run "$G/scripts/chatgpt.py" ask "$A/questions.txt" --out "$A/chatgpt.json"` | Pages lues et citées. Profil neuf à chaque fois : réponses non personnalisées. |
-| Connecté (**non testé**) | `uv run "$G/scripts/chatgpt.py" login` une fois, puis la même commande avec `--signed-in` | En plus, le texte des recherches lancées. Réponses influencées par le compte. |
+| Sans compte (par défaut) | `engines.py`, moteur `chatgpt` : voir `references/moteurs.md` | Pages lues et citées. Profil neuf à chaque fois : réponses non personnalisées. |
+| Connecté (**non testé**) | `uv run "$G/scripts/chatgpt.py" login` une fois, puis `uv run "$G/scripts/chatgpt.py" ask "$A/questions.txt" --out "$A/chatgpt.json" --signed-in` | En plus, le texte des recherches lancées. Réponses influencées par le compte. |
 
 Les conditions d'OpenAI interdisent d'extraire les réponses par programme : l'utilisateur l'a lu en validant les questions (étape 8). Le mode connecté ne se lance que s'il le demande, et jamais avant cet avertissement et son oui : « En mode connecté, c'est ton compte qui pose les questions : OpenAI peut le suspendre. On y va ? »
 
 ## Déroulé
 
 1. `$A/questions.txt` vient de l'étape 8 : une question par ligne, sans marque ni URL.
-2. Prévenir : « Une fenêtre Chrome va s'ouvrir, n'y touche pas, environ 1 minute par question ». Lancer la commande en arrière-plan.
+2. Prévenir : comme dans `references/moteurs.md`. Lancer la commande en arrière-plan.
 3. Le script écrit `chatgpt.json` après chaque question ; `error` reste « relevé non terminé » jusqu'au bout. S'il affiche « ChatGPT attend une action », l'utilisateur a 3 minutes pour répondre au contrôle dans la fenêtre. Ne jamais le contourner, ni relancer en boucle : après un arrêt (code 1), dire pourquoi à l'utilisateur ; s'il est d'accord (fenêtre fermée par erreur, par exemple), relancer une fois la même commande avec `--resume`, qui garde les réponses déjà lues. Sinon, garder ce qui a été relevé.
 4. Une question sans recherche web est reposée une fois avec « Cherche sur le web. » (`forced` à `true`). Toujours rien (`found_at` à `null`) : elle est « non relevée », hors des totaux, ce qui ne veut pas dire « non cité ». Deux de suite arrêtent le script.
 

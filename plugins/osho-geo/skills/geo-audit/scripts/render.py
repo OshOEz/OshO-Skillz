@@ -250,8 +250,8 @@ def cover(report, pdf=False):
     bots = ((report.get("domain_facts") or {}).get("robots") or {}).get("bots") or []
     if bots:
         meta.append(("robots IA autorisés", "%d sur %d" % (sum(1 for b in bots if b.get("allowed")), len(bots))))
-    for engine, answers in engines(report):
-        levels = [level for _, level, _ in answers.values() if level]
+    for engine, answers, _ in engines(report):
+        levels = counted(answers)
         if levels:
             meta.append(("site cité par %s" % e(engine), "%d sur %d" % (
                 sum(1 for level in levels if level != "non"), len(levels))))
@@ -435,18 +435,38 @@ def same_question(text):
 
 
 def engines(report):
-    """[(engine, {key: (question, level, sources)})]; level None: the answer could not be read."""
+    """[(engine, {key: (question, level, sources)}, error)]. Level None: the answer could not be read; "absent":
+    the engine gave no AI answer."""
     out = []
     test, chat = report.get("citation_test") or {}, report.get("chatgpt") or {}
-    for name, questions, level, sources in ((test.get("engine") or "Claude", test.get("questions"), "cited", "sources"),
-                                            ("ChatGPT", chat.get("questions"), "cited_level", "cited")):
+    asked = [(test.get("engine") or "Claude", test, "cited", "sources"),
+             (chat.get("engine") or "ChatGPT", chat, "cited_level", "cited")]
+    asked += [(x.get("engine") or "Moteur sans nom", x, "cited_level", "cited") for x in report.get("engines") or []]
+    for name, run, level, sources in asked:
         answers = {}
-        for q in questions or []:
-            urls = [s.get("url") if isinstance(s, dict) else s for s in q.get(sources) or []]
-            answers.setdefault(same_question(q.get("question")), (q.get("question"), q.get(level), urls))
+        for q in run.get("questions") or []:
+            pages = [s if isinstance(s, dict) else {"url": s} for s in q.get(sources) or []]
+            answers.setdefault(same_question(q.get("question")), (q.get("question"), q.get(level), pages))
         if answers:
-            out.append((name, answers))
+            out.append((name, answers, run.get("error")))
     return out
+
+
+def counted(answers):
+    """Levels of the answers that say something: neither unread nor absent."""
+    return [level for _, level, _ in answers.values() if level and level != "absent"]
+
+
+def source(page):
+    """Google's sources have a site and a title, no address."""
+    if page.get("exact") is False:
+        return "%s <small>%s</small>" % (e(page.get("title")), e(short(page.get("url"))))
+    return link(page.get("url"))
+
+
+LEVELS = {"page auditée": ("page", "page auditée"), "domaine": ("site", "autre page"), "sous-domaine": ("site", "sous-domaine"),
+          "non": ("", "non cité"), "absent": ("none", "pas de réponse IA"), "non posée": ("none", "non posée"),
+          None: ("none", "non relevé")}
 
 
 def citation(report):
@@ -457,29 +477,59 @@ def citation(report):
         return out + NOT_MEASURED % "aucune question n'a été posée à un moteur de réponse."
     out += ("<p>Des questions que posent vos clients, sans nommer la marque. On regarde si le site est dans les "
             'sources de la réponse.</p><div class="engines">')
-    for name, answers in asked:
+    for name, answers, error in asked:
         levels = [level for _, level, _ in answers.values()]
-        kinds = sorted((cited_kind({"cited": level}) for level in levels if level), key=["page", "site", ""].index)
-        unread = len(levels) - len(kinds)
-        out += ('<div><h3>%s</h3><p class="lead">Site cité dans <strong>%d sur %d</strong> questions, une page auditée '
+        kinds = sorted((cited_kind({"cited": level}) for level in counted(answers)), key=["page", "site", ""].index)
+        notes = [text % n for n, text in ((levels.count(None), " Réponse non relevée : %d."),
+                                          (levels.count("absent"), " Pas de réponse IA : %d.")) if n]
+        if error:
+            notes.append(" Relevé interrompu.")
+        out += ('<div><h3>%s</h3><p>Site cité dans <strong>%d sur %d</strong> questions, une page auditée '
                 'dans %d.%s</p><div class="squares" aria-hidden="true">%s</div></div>' % (
-                    e(name), sum(1 for k in kinds if k), len(kinds), kinds.count("page"),
-                    " Réponse non relevée : %d." % unread if unread else "",
+                    e(name), sum(1 for k in kinds if k), len(kinds), kinds.count("page"), "".join(notes),
                     "".join('<i class="%s"></i>' % k for k in kinds)))
     out += "</div>"
-    for key in dict.fromkeys(k for _, answers in asked for k in answers):
-        pills, proofs, question = "", "", None
-        for name, answers in asked:
-            text, level, sources = answers.get(key, (None, "non posée", []))
+    silent = [x for x in [report.get("chatgpt") or {}] + (report.get("engines") or []) if x.get("error") and not x.get("questions")]
+    if silent:
+        out += "<p>Moteurs non relevés : %s.</p>" % " ; ".join(
+            "%s (%s)" % (e(x.get("engine") or "moteur sans nom"), e(x["error"])) for x in silent)
+    names = [name.partition(" (")[0] for name, _, _ in asked]
+    wide, rows, articles = len(asked) > 2, [], ""
+    for key in dict.fromkeys(k for _, answers, _ in asked for k in answers):
+        pills, proofs, question = [], "", None
+        for (name, answers, _), short_name in zip(asked, names):
+            text, level, pages = answers.get(key, (None, "non posée", []))
             question = question or text
-            label = "non relevé" if level is None else {"non": "non cité"}.get(level, level)
-            pills += '<span class="cited %s">%s%s</span>' % (
-                cited_kind({"cited": level}), e(name.partition(" (")[0]) + " : " if len(asked) > 1 else "", e(label))
-            if sources:
-                proofs += "<small>%s</small><ul>%s</ul>" % (e(name), "".join("<li>%s</li>" % link(x) for x in sources))
-        out += '<article class="question"><h4>%s</h4><div>%s</div>%s</article>' % (
-            e(question), pills, toggle("Sources", proofs) if proofs else "")
-    return out
+            kind, label = LEVELS.get(level, ("", level))
+            pills.append('<span class="cited %s">%s%s</span>' % (
+                kind, e(short_name) + " : " if len(asked) == 2 else "", e(label)))
+            if pages:
+                proofs += "<small>%s</small><ul>%s</ul>" % (e(name), "".join("<li>%s</li>" % source(x) for x in pages))
+        rows.append([e(question)] + pills)
+        articles += '<article class="question"><h4>%s</h4><div>%s</div>%s</article>' % (
+            e(question), "" if wide else "".join(pills), toggle("Sources", proofs) if proofs else "")
+    if not wide:
+        return out + articles
+    return out + '<div class="matrix">%s</div>%s<h4>Sources, question par question</h4>%s' % (
+        table(["Question"] + [e(n) for n in names], rows), favourites(asked, report), articles)
+
+
+def favourites(asked, report):
+    """The sites the engines cite most, all engines together."""
+    counts, reach = Counter(), {}
+    for name, answers, _ in asked:
+        for _, _, pages in answers.values():
+            for host in {short(p.get("url")).partition("/")[0].lower() for p in pages}:
+                counts[host] += 1
+                reach.setdefault(host, set()).add(name)
+    domain = short(report.get("domain")).lower()
+    top = sorted(counts, key=lambda h: (-counts[h], h))[:12]
+    if not top:
+        return ""
+    return '<h4>Les sites que les moteurs citent le plus, en nombre de réponses</h4><div class="sites">%s</div>' % "".join(
+        '<div%s><span>%s</span><i style="--r:0%%;--c:%d%%"></i><small>%d, par %d moteur%s</small></div>' % (
+            ' class="ours"' if domain and (h == domain or h.endswith("." + domain)) else "", e(h),
+            100 * counts[h] // counts[top[0]], counts[h], len(reach[h]), "s" * (len(reach[h]) > 1)) for h in top)
 
 
 def chatgpt(report):

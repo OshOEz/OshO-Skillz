@@ -25,7 +25,7 @@
     {
       "name": "osho-geo",
       "source": "./plugins/osho-geo",
-      "description": "GEO audit (visibility in AI answers) from Claude Code, no API key: URLs or a site sampled by page type, page and domain facts measured by scripts (tags, JSON-LD, answer-first layout, passage citability, AI bots in robots.txt, llms.txt, Wikidata), the 80 CORE-EEAT criteria judged by one Opus agent per page and scored with their coverage, a citation test on Claude's web search and on ChatGPT (driven in Chrome, no account), with the pages ChatGPT read and kept, domain authority (findings, or a CITE score with an Ahrefs or Semrush connector, untested), and a French client report (HTML artifact with a PDF download button). Third-party files copied with attribution (NOTICE)."
+      "description": "GEO audit (visibility in AI answers) from Claude Code, no API key required: URLs or a site sampled by page type, page and domain facts measured by scripts (tags, JSON-LD, answer-first layout, passage citability, AI bots in robots.txt, llms.txt, Wikidata), the 80 CORE-EEAT criteria judged by one Opus agent per page and scored with their coverage, a citation test on Claude's web search, ChatGPT, Google AI Overviews and AI Mode (driven in Chrome, no account), and on Perplexity, Gemini, Grok or Mistral with the user's own API keys, kept in the macOS keychain, domain authority (findings, or a CITE score with an Ahrefs or Semrush connector, untested), and a French client report (HTML artifact with a PDF download button). Third-party files copied with attribution (NOTICE)."
     }
   ]
 }
