@@ -225,6 +225,24 @@ def test_tabs_come_to_the_user_one_at_a_time():
     assert said.count("attend une action") == 2, said
 
 
+def test_the_call_is_written_down_while_it_lasts():
+    """a-toi.json exists only while a tab waits for the user; one left by a killed run goes at the start."""
+    with tempfile.TemporaryDirectory() as tmp, Clock() as clock:
+        path = Path(tmp, "a-toi.json")
+        path.write_text("{}", encoding="utf-8")
+        desk = chatgpt.Desk(path)
+        assert not path.exists()
+        page, other = FakePage(clock), FakePage(clock)
+        silent(lambda: desk.call(page, site(name="Perplexity")))
+        called = json.loads(path.read_text(encoding="utf-8"))
+        assert called["engine"] == "Perplexity" and "attend" in called["text"] and called["since"] == 1000, called
+        desk.release(other)
+        assert path.exists()
+        desk.release(page)
+        assert not path.exists()
+    chatgpt.Desk().release(None)  # without a path, nothing is written
+
+
 def test_unanswered_check_stops_that_tab_only():
     with Clock() as clock:
         desk = chatgpt.Desk()
@@ -389,12 +407,14 @@ def test_unfinished_run_says_so():
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp, "chatgpt.json")
         out.write_text('{"error": null, "questions": [{"question": "hier"}]}', encoding="utf-8")
+        Path(tmp, "a-toi.json").write_text("{}", encoding="utf-8")
         sys.modules["playwright"] = None  # the import fails, as without Playwright
         try:
             error = chatgpt.run(["q"], out, False)
         finally:
             del sys.modules["playwright"]
         saved = json.loads(out.read_text(encoding="utf-8"))
+        assert not Path(tmp, "a-toi.json").exists(), "an old call must not outlive its run"
     assert error and saved["error"] == error and saved["questions"] == [] and saved["asked"] == 1, saved
 
 

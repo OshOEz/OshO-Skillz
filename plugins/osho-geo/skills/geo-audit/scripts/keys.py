@@ -6,7 +6,7 @@ Usage, in a Terminal window (not inside Claude):
   python3 keys.py set <engine>       asks for the key, hidden
   python3 keys.py remove <engine>
   python3 keys.py list               which engines have a key; never the key
-Engines: openai, gemini, xai, perplexity, mistral.
+Engines: openai, gemini, xai, perplexity, mistral, and openrouter, which stands in for the first four.
 
 One keychain item holds every key. No application is trusted to read it: macOS asks the user at each audit.
 Elsewhere than macOS, or to bypass the keychain: the environment variables OSHO_GEO_<ENGINE>_KEY, which any command
@@ -21,7 +21,7 @@ import os
 import subprocess
 import sys
 
-PROVIDERS = ("openai", "gemini", "xai", "perplexity", "mistral")
+PROVIDERS = ("openai", "gemini", "xai", "perplexity", "mistral", "openrouter")
 SERVICE = "osho-geo"
 
 

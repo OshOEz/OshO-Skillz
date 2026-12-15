@@ -125,14 +125,16 @@ The folder is meant to be committed (the skill prints the command, never commits
 
 GEO audits (will AI answer engines understand, trust and cite a website?) run on your Claude Code subscription, with no API key. Installed by the bootstrap. Its grids, scripts and report style come from [aaron-marketing-skills](https://github.com/aaron-he-zhu/aaron-marketing-skills), [geo-seo-claude](https://github.com/zubair-trabzada/geo-seo-claude) and [ayrank-skills](https://github.com/ay-automate/ayrank-skills), copied with attribution in [`NOTICE`](plugins/osho-geo/NOTICE). Every skill and script is listed in [docs/skills.md](docs/skills.md).
 
-Say *"audit GEO"* with one or more URLs, or a site: the skill samples its sitemap by page type (home, services, articles, about, contact, other), shows the time for the sample and for the whole site, and lets you choose. If the audit is interrupted, say it again the same day to resume where it stopped.
+Say *"audit GEO"* with one or more URLs, or a site: the skill samples its sitemap by page type (home, services, articles, about, contact, other), shows the time for the sample and for the whole site, and lets you choose. All the questions that do not depend on the pages come in that first message. A local dashboard then follows the audit live in your browser (pages judged, engines asked, the report), and tells you, at the top and in the tab title, when a browser tab waits for you. If the audit is interrupted, say it again the same day to resume where it stopped: progress is read from the files of the audit folder.
+
+The audit runs in steps, each a skill you can also call alone: *"note ces pages"* (`geo-pages`: facts, judgement, scores), *"est-ce que ChatGPT nous cite"* or *"relance les moteurs"* (`geo-moteurs`: the citation test), *"refais le rapport"* (`geo-rapport`). Page judging and the engines run at the same time.
 
 | | What | How |
 |---|---|---|
 | **Measured** | Tags and headings, JSON-LD, robots meta, text before the first H2, FAQPage and tables, AI bots in robots.txt, llms.txt, Wikidata | Standard-library Python scripts |
 | **Judged** | The 80 CORE-EEAT criteria of each home, service, article or other page, each with a quote from the page as evidence; domain authority findings | One `geo-page-auditor` agent (Opus) per page; `score.py` computes the score |
 | **Citation test** | Is an audited page, or the domain, among the sources for 10 to 20 customer questions (no brand name, no URL), checked by you first | One pass per engine: Claude's web search (from the US), then ChatGPT, Google AI Overviews and Google AI Mode; Perplexity (two questions without an account), DuckDuckGo and Meta AI on request. `engines.py` drives one visible Chrome window, a tab per engine, without an account; you solve the human checks and accept the terms in the tab that comes to the front |
-| **API keys** (optional) | Gemini, Grok and Mistral, and the official API instead of the browser for ChatGPT and Perplexity; **untested** so far with a real key | You type each key yourself in a Terminal (`keys.py set gemini`); it goes to the macOS keychain, which asks you at each audit. No key goes through the model |
+| **API keys** (optional) | Gemini, Grok and Mistral, and an API instead of the browser for Perplexity (and for ChatGPT with `--api chatgpt`), each with its own key or one OpenRouter key (not Mistral); **untested** so far with a real key | You type each key yourself in a Terminal (`keys.py set gemini`); it goes to the macOS keychain, which asks you at each audit. No key goes through the model |
 | **Behind ChatGPT's answers** | The pages ChatGPT reads, the ones it keeps, the pages of the site it reads and never cites, and with a signed-in profile (**untested**) the searches it runs | `chatgpt.py` drives a visible Chrome with Playwright (`uv run`), signed out by default. OpenAI's terms forbid extracting output by program: with `--signed-in`, the account is at risk |
 | **Not measured** | Copilot and DeepSeek (they need an account); backlinks and traffic without a connector; pages rendered by JavaScript | A page with no text in its served HTML is flagged, not scored |
 
@@ -144,7 +146,10 @@ Each audit writes to `osho-geo/audit-<domain>-<date>/` in the current folder:
 rapport.html      French client report with a PDF download button, published as a private artifact when the session can
 rapport.pdf       the same, printed by headless Chrome (without Chrome: print rapport.html from the browser)
 report.json       everything the report shows, assembled by assemble.py from the files below and editorial.json
-editorial.json    the parts Claude writes: summary, action plan, citation test questions and sources, limits
+editorial.json    the parts Claude writes: summary, action plan, limits
+claude.json       questions asked to Claude's web search, and their sources
+questions.txt     the citation test questions you checked
+limites.txt       limits noted along the way, for the report
 chatgpt.json      pages ChatGPT read and cited per question
 moteurs/          the same for each other engine (engines.py)
 domain.json       AI bots in robots.txt, llms.txt, Wikidata (collect.py domain)

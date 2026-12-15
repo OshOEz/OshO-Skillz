@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Suivi de l'audit GEO</title>
+<style>
+/* osho-geo live dashboard: same family as rapport.css. System fonts only, no third-party call. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #0b1a17);
+  --ink: light-dark(#10211d, #e9f2ee);
+  --soft: light-dark(#51635d, #a5b8b1);
+  --line: light-dark(#d5dfda, #28403a);
+  --panel: light-dark(#f1f6ee, #122722);
+  --brand: light-dark(#00463c, #063a32);
+  --link: light-dark(#00594c, #9fe0cb);
+  --lime: #e6f5c8;
+  --coral: #ff6f59;
+  --alert: light-dark(#b5301b, #ff9a89);
+  --bar: light-dark(#00463c, #a9d8a0);
+}
+*, *::before, *::after { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+h1, h2, h3, p, ul { margin: 0; }
+.wrap { padding-inline: max(5vw, 16px, calc((100vw - 1200px) / 2)); }
+a { color: var(--link); text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; border-radius: 4px; }
+[hidden] { display: none !important; }
+
+/* Alert: the only thing that asks for the user */
+#alert { position: sticky; top: 0; z-index: 3; background: var(--coral); color: #2b0a04; }
+#alert:empty { display: none; }
+#alert .wrap { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; padding-block: 16px; }
+#alert strong { font-size: 24px; letter-spacing: -0.02em; }
+#alert span { font-size: 18px; font-weight: 600; flex: 1 1 20em; }
+#alert small { font-size: 14px; }
+
+/* Head band */
+header { background: var(--brand); color: #fff; padding-block: clamp(28px, 4vw, 48px) 28px; }
+.kicker { color: var(--lime); font-size: 15px; }
+.head { display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: end; justify-content: space-between; margin-top: 6px; }
+h1 { font-size: clamp(32px, 5vw, 52px); letter-spacing: -0.03em; line-height: 1.05; font-weight: 750; overflow-wrap: anywhere; }
+.clock { text-align: right; }
+.clock b { display: block; font-size: clamp(28px, 3.4vw, 40px); font-weight: 700; letter-spacing: -0.03em; line-height: 1; font-variant-numeric: tabular-nums; }
+.clock span { color: var(--lime); font-size: 14px; }
+.done { display: flex; flex-wrap: wrap; gap: 16px 28px; align-items: center; margin-top: 28px; }
+.done .num { font-size: clamp(72px, 11vw, 140px); font-weight: 750; line-height: 0.8; letter-spacing: -0.07em; }
+.done .num small { font-size: 22px; letter-spacing: 0; color: var(--lime); margin-left: 10px; font-weight: 500; }
+.done div { display: flex; flex-wrap: wrap; gap: 10px; }
+.button { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 20px; border-radius: 99px; background: var(--lime); color: #00463c; font-weight: 650; text-decoration: none; }
+.button.ghost { background: transparent; color: #fff; border: 1.5px solid #ffffff80; }
+.button:hover { background: #fff; color: #00463c; }
+.steps { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; margin-top: 32px; border-top: 1px solid #ffffff40; padding-top: 20px; }
+.steps li { display: grid; gap: 8px; }
+.steps h2 { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.steps p { color: var(--lime); font-size: 14px; }
+.steps i { display: block; height: 8px; border-radius: 99px; background: #ffffff24; overflow: hidden; }
+.steps i::before { content: ""; display: block; width: var(--v, 0%); height: 100%; border-radius: 99px; background: var(--lime); transition: width 0.6s; }
+
+/* Pills: one per state, as the report's */
+.pill { display: inline-flex; align-items: center; gap: 7px; padding: 3px 12px; border-radius: 99px; font-size: 14px; font-weight: 600; letter-spacing: 0; white-space: nowrap; border: 1.5px solid transparent; }
+.pill.wait { border: 1.5px dashed var(--line); color: var(--soft); font-weight: 500; }
+.pill.run { background: var(--lime); color: #00463c; }
+.pill.run::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #00463c; animation: beat 1.4s ease-in-out infinite; }
+.pill.ok { background: var(--bar); color: var(--bg); }
+.pill.stop { background: var(--coral); color: #2b0a04; }
+.pill.off { background: var(--panel); color: var(--soft); }
+header .pill.wait { border-color: #ffffff60; color: #ffffffc0; }
+header .pill.ok { background: #fff; color: #00463c; }
+@keyframes beat { 50% { opacity: 0.25; } }
+
+/* Sections */
+main section { padding-block: clamp(32px, 4.5vw, 56px); border-top: 1px solid var(--line); }
+main section:first-child { border-top: 0; }
+.title { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; justify-content: space-between; margin-bottom: 18px; }
+.title h2 { font-size: clamp(26px, 3.2vw, 34px); letter-spacing: -0.03em; line-height: 1.1; font-weight: 750; }
+.title p, .empty { color: var(--soft); }
+.empty { padding: 18px 22px; background: var(--panel); border-radius: 18px; max-width: 70ch; }
+
+.rows { list-style: none; padding: 0; }
+.rows li { display: grid; grid-template-columns: minmax(0, 1fr) 9.5em 5em minmax(0, 20em); gap: 6px 20px; align-items: center; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.rows li:first-child { border-top: 2px solid var(--ink); }
+.url { font-weight: 600; overflow-wrap: anywhere; line-height: 1.3; }
+.url small { display: block; color: var(--soft); font-weight: 400; font-size: 14px; margin-top: 2px; }
+.note { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; text-align: right; }
+.note small { font-size: 14px; color: var(--soft); font-weight: 500; letter-spacing: 0; }
+.counts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.counts span, .sev { display: inline-block; min-width: 30px; padding: 2px 9px; border-radius: 99px; text-align: center; font-size: 14px; font-weight: 600; background: var(--panel); color: var(--ink); }
+.critical { background: var(--alert) !important; color: var(--bg) !important; }
+.high { background: var(--coral) !important; color: #2b0a04 !important; }
+.medium { background: var(--lime) !important; color: #00463c !important; }
+.reason { color: var(--soft); font-size: 14px; text-align: right; }
+
+.engines { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 16px; }
+.engine { background: var(--panel); border-radius: 18px; padding: 20px 22px; display: grid; gap: 12px; align-content: start; }
+.engine h3 { font-size: 19px; line-height: 1.25; letter-spacing: -0.01em; display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+.engine small { color: var(--soft); font-size: 14px; }
+.meter { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.meter i { height: 14px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.meter i::before { content: ""; display: block; width: var(--v); height: 100%; border-radius: 99px; background: var(--bar); transition: width 0.6s; }
+.meter b { font-variant-numeric: tabular-nums; }
+.cite { font-size: 15px; }
+.cite b { font-size: 26px; letter-spacing: -0.03em; margin-right: 4px; }
+.error { color: var(--alert); font-size: 15px; overflow-wrap: anywhere; }
+
+.findings { list-style: none; padding: 0; }
+.findings li { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 4px 16px; padding: 14px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.findings li:first-child { border-top: 2px solid var(--ink); }
+.findings strong { font-weight: 600; overflow-wrap: anywhere; }
+.findings small { grid-column: 2; color: var(--soft); font-size: 14px; overflow-wrap: anywhere; }
+
+footer { padding-block: 24px 40px; border-top: 1px solid var(--line); color: var(--soft); font-size: 14px; }
+#down { position: sticky; top: 0; z-index: 3; margin: 0; padding-block: 16px; background: var(--ink); color: var(--bg); font-size: 16px; }
+#down:empty { display: none; }
+
+@media (max-width: 760px) {
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .clock { text-align: left; }
+  .rows li { grid-template-columns: minmax(0, 1fr) auto; }
+  .rows .url { grid-column: 1 / -1; }
+  .rows .note { grid-row: 2; grid-column: 2; }
+  .rows .counts, .rows .reason { grid-column: 1 / -1; justify-content: flex-start; text-align: left; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pill.run::before { animation: none; }
+  .steps i::before, .meter i::before { transition: none; }
+}
+</style>
+</head>
+<body>
+<div id="alert" role="alert" aria-live="assertive"></div>
+<p id="down" class="wrap" role="status"></p>
+<header>
+  <div class="wrap">
+    <p class="kicker">Suivi de l'audit GEO</p>
+    <div class="head">
+      <h1 id="site">Audit en préparation</h1>
+      <p class="clock"><b id="clock">–</b><span id="clock-label">temps écoulé</span></p>
+    </div>
+    <div class="done" id="done" hidden></div>
+    <ol class="steps" id="steps"></ol>
+  </div>
+</header>
+<main class="wrap">
+  <section aria-labelledby="h-pages"><div class="title"><h2 id="h-pages">Pages</h2><p id="pages-sum"></p></div><div id="pages"></div></section>
+  <section aria-labelledby="h-engines"><div class="title"><h2 id="h-engines">Moteurs</h2><p id="engines-sum"></p></div><div id="engines"></div></section>
+  <section aria-labelledby="h-findings"><div class="title"><h2 id="h-findings">Constats à traiter d'abord</h2><p>critiques puis élevés, les plus récents d’abord</p></div><div id="findings"></div></section>
+</main>
+<footer class="wrap">
+  <p id="seen">Connexion au tableau de bord…</p>
+</footer>
+<script>
+{
+  // Everything shown comes from the audit's files (pages, answers of engines): text only, never HTML.
+  const $ = (id) => document.getElementById(id);
+  function el(tag, cls, text, kids) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    (kids || []).forEach((k) => k && node.append(k));
+    return node;
+  }
+  const PILL = { 'à venir': 'wait', 'en cours': 'run', 'terminée': 'ok', 'interrompue': 'stop',
+    'à collecter': 'wait', 'à juger': 'wait', 'en jugement': 'run', 'jugée': 'ok', 'non jugée': 'off',
+    'terminé': 'ok', 'interrompu': 'stop', 'arrêté': 'stop' };
+  const SEV = { 'critique': 'critical', 'élevé': 'high', 'moyen': 'medium', 'faible': '' };
+  const TYPES = { 'accueil': 'Accueil', 'service': 'Service', 'article': 'Article', 'a-propos': 'À propos', 'contact': 'Contact', 'autre': 'Autre' };
+  const pill = (s, label) => el('span', 'pill ' + (PILL[s] || 'off'), label || s);
+  const short = (u) => String(u || '').replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '') || '/';
+  const plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);
+  function duration(s) {
+    s = Math.max(0, Math.round(s));
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, r = s % 60;
+    if (h) return h + ' h ' + String(m).padStart(2, '0');
+    return m + ' min ' + String(r).padStart(2, '0') + ' s';
+  }
+  function ago(since) {
+    const m = Math.round((Date.now() / 1000 + skew - since) / 60);
+    return m < 1 ? 'à l’instant' : 'depuis ' + m + ' min';
+  }
+
+  let last = '', data = null, skew = 0, misses = 0;
+
+  function render(s) {
+    const site = s.site || 'Audit';
+    $('site').textContent = site;
+    document.title = (s.alert ? 'À toi · ' : '') + site + ' · Suivi GEO';
+
+    const alertBox = $('alert');
+    if (s.alert) {
+      const engine = s.alert.engine ? s.alert.engine + ' ' : '';
+      alertBox.replaceChildren(el('div', 'wrap', null, [el('strong', null, 'À toi'),
+        el('span', null, s.alert.text || 'Un onglet attend ton geste.'),
+        el('small', null, s.alert.since ? engine + 'attend ' + ago(s.alert.since) : engine)]));
+    } else if (alertBox.firstChild) {
+      alertBox.replaceChildren();
+    }
+
+    const pages = s.pages, judged = pages.filter((p) => p.state === 'jugée').length;
+    const collected = pages.filter((p) => p.state !== 'à collecter').length;
+    const engines = s.engines, ended = engines.filter((e) => e.state !== 'en cours').length;
+    const asked = engines.reduce((n, e) => n + e.asked, 0), total = engines.reduce((n, e) => n + e.total, 0);
+    const pageNote = pages.length ? plural(judged, 'jugée', 'jugées') + ' sur ' + pages.length + (collected < pages.length ? ', ' + (pages.length - collected) + ' à collecter' : '') : 'liste des pages pas encore choisie';
+    const engineNote = engines.length ? plural(ended, 'moteur fini', 'moteurs finis') + ' sur ' + engines.length + ' · ' + asked + ' / ' + total + ' questions' : s.questions ? plural(s.questions, 'question prête', 'questions prêtes') : 'questions tirées des pages';
+    const reportNote = s.report.html ? (s.report.pdf ? 'HTML et PDF prêts' : 'HTML prêt') : s.steps.rapport === 'en cours' ? 'rédaction et mise en page' : 'après les pages et les moteurs';
+    const steps = [['Pages', s.steps.pages, pageNote, pages.length ? judged / pages.length : 0],
+      ['Moteurs', s.steps.moteurs, engineNote, total ? asked / total : 0],
+      ['Rapport', s.steps.rapport, reportNote, s.report.html ? 1 : s.steps.rapport === 'en cours' ? 0.5 : 0]];
+    $('steps').replaceChildren(...steps.map(([name, st, note, v]) => {
+      const bar = el('i');
+      bar.style.setProperty('--v', Math.round((st === 'terminée' ? 1 : v) * 100) + '%');
+      return el('li', null, null, [el('h2', null, null, [document.createTextNode(name), pill(st)]), bar, el('p', null, note)]);
+    }));
+
+    const done = $('done');
+    done.hidden = s.score === null && !s.report.html;
+    const links = [];
+    if (s.report.html) links.push(Object.assign(el('a', 'button', 'Ouvrir le rapport'), { href: '/rapport.html', target: '_blank', rel: 'noopener' }));
+    if (s.report.pdf) links.push(Object.assign(el('a', 'button ghost', 'PDF'), { href: '/rapport.pdf', target: '_blank', rel: 'noopener' }));
+    done.replaceChildren(...(s.score !== null ? [el('p', 'num', s.score, [el('small', null, '/100 note globale')])] : []), el('div', null, null, links));
+
+    $('pages-sum').textContent = pages.length ? pageNote : '';
+    $('pages').replaceChildren(pages.length ? el('ul', 'rows', null, pages.map((p) => {
+      const counts = el('div', 'counts');
+      Object.entries(p.counts || {}).forEach(([sev, n]) => { if (n) counts.append(el('span', SEV[sev], n + ' ' + sev + (n > 1 ? 's' : ''))); });
+      const right = p.reason ? el('p', 'reason', p.reason) : counts;
+      const note = p.note === null ? el('p', 'note', '') : el('p', 'note', p.note, p.note === 'Bloquant' ? [] : [el('small', null, '/100')]);
+      return el('li', null, null, [el('p', 'url', short(p.url), [el('small', null, TYPES[p.type] || (p.type ? p.type : 'pas encore lue'))]),
+        el('p', null, null, [pill(p.state)]), note, right]);
+    })) : el('p', 'empty', 'Les pages apparaissent ici dès que la liste est choisie, puis à mesure qu’elles sont collectées et jugées.'));
+
+    $('engines-sum').textContent = engines.length ? engineNote : '';
+    $('engines').replaceChildren(engines.length ? el('div', 'engines', null, engines.map((e) => {
+      const bar = el('i');
+      bar.style.setProperty('--v', (e.total ? Math.round(e.asked / e.total * 100) : 0) + '%');
+      const kids = [el('h3', null, null, [el('span', null, e.name), pill(e.state)]),
+        el('small', null, (e.mode ? 'Mode ' + e.mode + ' · ' : '') + plural(e.read, 'réponse lue', 'réponses lues')),
+        el('div', 'meter', null, [bar, el('b', null, e.asked + ' / ' + e.total)])];
+      if (e.cited !== null) kids.push(el('p', 'cite', null, [el('b', null, e.cited), document.createTextNode((e.cited > 1 ? 'réponses' : 'réponse') + ' sur ' + e.judged + (e.cited > 1 ? ' citent' : ' cite') + ' le site')]));
+      if (e.error) kids.push(el('p', 'error', 'Arrêt : ' + e.error));
+      return el('article', 'engine', null, kids);
+    })) : el('p', 'empty', s.questions ? plural(s.questions, 'question est prête', 'questions sont prêtes') + ' : les moteurs démarrent.' : 'Les questions des clients se tirent des pages collectées ; chaque moteur apparaît dès sa première réponse.'));
+
+    $('findings').replaceChildren(s.findings.length ? el('ul', 'findings', null, s.findings.map((f) =>
+      el('li', null, null, [el('span', 'sev ' + SEV[f.severity], f.severity), el('strong', null, f.title), el('small', null, short(f.page))])))
+      : el('p', 'empty', judged ? 'Aucun constat critique ou élevé pour l’instant.' : 'Ils arrivent avec les premières pages jugées.'));
+  }
+
+  function tick() {
+    if (!data) return;
+    const start = data.started, end = data.finished;
+    $('clock').textContent = start ? duration((end || Date.now() / 1000 + skew) - start) : '–';
+    $('clock-label').textContent = end ? 'durée de l’audit' : start ? 'temps écoulé' : 'pas encore commencé';
+    const since = document.querySelector('#alert small');
+    if (data.alert && data.alert.since && since) since.textContent = (data.alert.engine ? data.alert.engine + ' ' : '') + 'attend ' + ago(data.alert.since);
+  }
+
+  async function poll() {
+    try {
+      const response = await fetch('/etat.json', { cache: 'no-store' });
+      if (!response.ok) throw new Error(response.status);
+      const text = await response.text();
+      if (misses >= 3) {  // back after a cut: draw everything again, title included
+        $('down').replaceChildren();
+        last = '';
+      }
+      misses = 0;
+      data = JSON.parse(text);
+      skew = data.now - Date.now() / 1000;
+      if (text.replace(/"now": [\d.]+/, '') !== last) {
+        render(data);
+        last = text.replace(/"now": [\d.]+/, '');
+      }
+      $('seen').textContent = 'Mis à jour à ' + new Date().toLocaleTimeString('fr-FR') + ' · dossier ' + data.folder;
+      tick();
+    } catch (error) {
+      if (++misses === 3) {  // keeps asking: the page recovers by itself if the server answers again
+        document.title = 'Suivi arrêté · Suivi GEO';
+        $('down').replaceChildren(el('b', null, 'Le tableau de bord ne répond plus. '),
+          document.createTextNode('Il s’arrête seul après 15 minutes sans visite, ou avec la session. L’audit, lui, continue : relance le suivi avec python3 suivi.py et le dossier de l’audit, puis ouvre la nouvelle adresse.'));
+      }
+    }
+  }
+  poll();
+  setInterval(poll, 2000);
+  setInterval(tick, 1000);
+}
+</script>
+</body>
+</html>

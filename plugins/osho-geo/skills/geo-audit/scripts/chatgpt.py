@@ -189,15 +189,21 @@ class Stop(Exception):
 # side, one per tab, so that a slow answer or a human check in one tab does not hold the others.
 
 class Desk:
-    """One tab at a time in front of the user: the next one comes when the first is settled."""
-    def __init__(self):
-        self.front = None
+    """One tab at a time in front of the user: the next one comes when the first is settled. `path`: a-toi.json,
+    which says so to the dashboard while it lasts."""
+    def __init__(self, path=None):
+        self.front, self.path = None, path
+        if path:
+            path.unlink(missing_ok=True)  # left by a run that was killed
 
     def call(self, page, site):
         if self.front is None:
             self.front = page
             text = "%s attend une action dans la fenêtre Chrome : contrôle humain, ou conditions à accepter" % site.name
             print(text, file=sys.stderr, flush=True)
+            if self.path:
+                self.path.write_text(json.dumps({"engine": site.name, "text": text, "since": int(time.time())},
+                                                ensure_ascii=False), encoding="utf-8")
             page.bring_to_front()
             if sys.platform == "darwin":  # the names come from this file, never from a page
                 subprocess.Popen(["osascript", "-e", 'display notification "%s" with title "Audit GEO"' % text])
@@ -206,6 +212,8 @@ class Desk:
     def release(self, page):
         if self.front is page:
             self.front = None
+            if self.path:
+                self.path.unlink(missing_ok=True)
 
 
 def visible(locator):
@@ -437,7 +445,7 @@ def collect(page, questions, out, site, desk, signed_in=False, resume=False, mod
         out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
     kept = already_read(out, result["mode"]) if resume else {}
-    other = next((m for m in ("sans compte", "connecté", "API") if resume and m != result["mode"] and already_read(out, m)), None)
+    other = next((m for m in ("sans compte", "connecté", "API", "OpenRouter") if resume and m != result["mode"] and already_read(out, m)), None)
     if other:  # never erase, nor mark, answers the user asked to keep
         errors[out] = "déjà relevé en mode « %s », laissé tel quel : relancer sans --resume pour tout reprendre en mode « %s »" % (
             other, result["mode"])
@@ -490,16 +498,16 @@ def ask_all(page, questions, signed_in, result, save, out, kept, site, desk):
 
 def run(questions, out, signed_in, resume=False):
     """ChatGPT alone, in its own window. Returns the reason of a stop, or None."""
-    started, errors = False, {}
+    started, errors, desk = False, {}, Desk(out.parent / "a-toi.json")
     try:
         with window(signed_in) as tab:
             page, started = tab(), True
-            drive([collect(page, questions, out, CHATGPT, Desk(), signed_in, resume, errors=errors)], [page])
+            drive([collect(page, questions, out, CHATGPT, desk, signed_in, resume, errors=errors)], [page])
     except Exception as exc:
         if started:
             raise
         print(str(exc).splitlines()[0][:300], file=sys.stderr)
-        drive([collect(None, questions, out, CHATGPT, Desk(), signed_in, resume, failed=NO_CHROME, errors=errors)])
+        drive([collect(None, questions, out, CHATGPT, desk, signed_in, resume, failed=NO_CHROME, errors=errors)])
     return errors[out]
 
 

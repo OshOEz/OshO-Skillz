@@ -7,12 +7,15 @@
 
 Usage:
   uv run engines.py list                                         engines, and how each would be asked here
-  uv run engines.py ask <questions.txt> --out <audit-dir> [--engines a,b,…] [--resume] [--no-keys]
-      -> <audit-dir>/chatgpt.json for ChatGPT, <audit-dir>/moteurs/<engine>.json for the others
+  uv run engines.py ask <questions.txt> --out <audit-dir> [--engines a,b,…] [--resume] [--no-keys | --api a,b,…]
+      -> <audit-dir>/chatgpt.json for ChatGPT, <audit-dir>/moteurs/<engine>.json for the others;
+         <audit-dir>/a-toi.json while a tab waits for the user
 
 In one visible Chrome window, a tab per site, all at work together, without an account: chatgpt, google-apercu, google-ia, perplexity, duckduckgo, meta.
-With an API key (see keys.py), through the official API: chatgpt, gemini, grok, perplexity, mistral. An engine that
-has both uses its key, unless --no-keys. Not asked for: an engine is only run when it is named, or by default
+With an API key (see keys.py), through the official API: chatgpt, gemini, grok, perplexity, mistral; without its own
+key, through OpenRouter's key: chatgpt, gemini, grok, perplexity. ChatGPT, open without an account, stays in the
+browser even with a key, unless --api names it; Perplexity uses a key when there is one. --no-keys: browser only.
+Not asked for: an engine is only run when it is named, or by default
 chatgpt, google-apercu and google-ia. Perplexity answers two questions without an account, then asks to sign in.
 The user solves the human checks and accepts the terms: the tab that needs them comes to the front, one at a time.
 Nothing is ever clicked or worked around for them. Keys are read here only, sent only to their own provider, and never printed or written.
@@ -227,7 +230,8 @@ def read_api(answer):
     for node in walk(answer):
         kind = node.get("type")
         if kind in ("url_citation", "tool_reference"):
-            found.page(found.cited, node.get("url"), node.get("title"))
+            cite = node["url_citation"] if isinstance(node.get("url_citation"), dict) else node  # OpenRouter nests it
+            found.page(found.cited, cite.get("url"), cite.get("title"))
         elif kind == "web_search_call":
             action = node.get("action") if isinstance(node.get("action"), dict) else {}
             found.query(action.get("queries") or action.get("query") or [])
@@ -268,6 +272,10 @@ APIS = {  # engine: (provider in keys.py, name, address, headers, request)
     "mistral": ("mistral", "Mistral (API)", "https://api.mistral.ai/v1/conversations", "Authorization", lambda q: {
         "model": "mistral-medium-latest", "inputs": q, "tools": [SEARCH], "stream": False}),
 }
+# Through OpenRouter, the same models. Not Mistral: its native search is not offered, the answer would come from Exa.
+OPENROUTER = {"chatgpt": "openai/gpt-6-luna", "gemini": "google/gemini-3.8-flash", "grok": "x-ai/grok-4.7",
+              "perplexity": "perplexity/sonar"}
+BROWSER_FIRST = ("chatgpt",)  # answers without an account: a key is only used when --api names it
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -283,9 +291,13 @@ def post(url, headers, body):
         return json.loads(answer.read().decode("utf-8"))
 
 
-def api_site(engine, key, send=post):
-    """The API as a site, so that chatgpt.collect writes the same file."""
+def api_site(engine, key, send=post, openrouter=False):
+    """The API as a site, so that chatgpt.collect writes the same file. `openrouter`: `key` is OpenRouter's."""
     _, name, url, header, request = APIS[engine]
+    if openrouter:  # "native": any other engine answers from Exa's index, not from the engine's own search
+        name, url, header = name.replace("(API)", "(OpenRouter)"), "https://openrouter.ai/api/v1/responses", "Authorization"
+        request = lambda q: {"model": OPENROUTER[engine], "input": q, "tools": [{  # noqa: E731
+            "type": "openrouter:web_search", "parameters": {"engine": "native", "user_location": FRANCE}}]}
 
     def ask(page, question, signed_in, site, desk):
         yield 0.5
@@ -309,18 +321,26 @@ def api_site(engine, key, send=post):
 
 # ---- Command line
 
-def how(engine, stored):
-    """"clé", "navigateur" or "" (a key is needed)."""
+def provider(engine, stored):
+    """The key an engine would be asked with: its own, else OpenRouter's; None without any."""
     if engine in APIS and APIS[engine][0] in stored:
-        return "clé"
-    return "navigateur" if engine in SITES else ""
+        return APIS[engine][0]
+    return "openrouter" if engine in OPENROUTER and "openrouter" in stored else None
 
 
-def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, read=keys.read, window=chatgpt.window):
+def how(engine, stored, api=()):
+    """"clé", "navigateur" or "" (a key is needed). `api`: engines asked through their API all the same."""
+    if engine in SITES and engine not in api and (engine in BROWSER_FIRST or not provider(engine, stored)):
+        return "navigateur"
+    return "clé" if provider(engine, stored) else ""
+
+
+def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, read=keys.read, window=chatgpt.window,
+        api=()):
     """One file per engine. The APIs first, then one Chrome window with a tab per site, all at work together.
     Returns {engine: error or None}."""
     stored = names() if use_keys else []
-    ways = {engine: how(engine, stored) for engine in engines}
+    ways = {engine: how(engine, stored, api) for engine in engines}
     paths = {e: out / "chatgpt.json" if e == "chatgpt" else out / "moteurs" / (e + ".json") for e in engines}
     (out / "moteurs").mkdir(parents=True, exist_ok=True)
     errors = {}
@@ -333,15 +353,16 @@ def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, 
             secret = read()
         except PermissionError as exc:
             secret, refused = keys.from_environment(), str(exc)
-    desk, apis, sites = chatgpt.Desk(), [], []
+    desk, apis, sites = chatgpt.Desk(out / "a-toi.json"), [], []
     for engine in engines:
         if ways[engine] == "navigateur":
             sites.append(engine)
             continue
-        provider, name = APIS[engine][:2]
-        failed = None if provider in secret else refused if provider in stored and refused else "clé API absente"
-        apis.append(chatgpt.collect(None, questions, paths[engine], api_site(engine, secret.get(provider, "")), desk,
-                                    resume=resume, mode="API", failed=failed, errors=errors))
+        whose = provider(engine, stored)
+        failed = None if whose in secret else refused if whose and refused else "clé API absente"
+        through = whose == "openrouter"
+        apis.append(chatgpt.collect(None, questions, paths[engine], api_site(engine, secret.get(whose, ""), openrouter=through),
+                                    desk, resume=resume, mode="OpenRouter" if through else "API", failed=failed, errors=errors))
     chatgpt.drive(apis)
 
     def task(engine, page=None, failed=None):
@@ -378,26 +399,34 @@ def main(argv=None):
     a.add_argument("--engines", default=",".join(DEFAULT))
     a.add_argument("--resume", action="store_true")
     a.add_argument("--no-keys", action="store_true", help="browser only, even where a key is stored")
+    a.add_argument("--api", default="", help="engines asked through their API even when the browser would do")
     args = p.parse_args(argv)
     every = list(dict.fromkeys(list(SITES) + list(APIS)))
     if args.command == "list":
         stored = keys.names()
         for engine in every:
-            print("%-14s %s%s" % (engine, how(engine, stored) or "clé nécessaire (keys.py set %s)" % APIS[engine][0],
-                                  ", par défaut" if engine in DEFAULT else ""))
+            way, whose = how(engine, stored), provider(engine, stored)
+            if way == "navigateur" and whose:
+                way += " (clé %s par --api %s)" % (whose, engine)
+            print("%-14s %s%s" % (engine, "clé %s" % whose if way == "clé" else way or "clé nécessaire (keys.py set %s%s)" % (
+                APIS[engine][0], " ou openrouter" if engine in OPENROUTER else ""), ", par défaut" if engine in DEFAULT else ""))
         return 0
     engines = list(dict.fromkeys(e.strip() for e in args.engines.split(",") if e.strip()))
     unknown = [e for e in engines if e not in every]
     if unknown or not engines:
         p.error("unknown engine %s, among %s" % (", ".join(unknown), ", ".join(every)))
+    api = [e.strip() for e in args.api.split(",") if e.strip()]
+    if [e for e in api if e not in APIS] or (api and args.no_keys):
+        p.error("--api takes engines among %s, and not with --no-keys" % ", ".join(APIS))
     lines = Path(args.questions).read_text(encoding="utf-8").splitlines()
     questions = list(dict.fromkeys(q.strip() for q in lines if q.strip()))
     if not questions:
         p.error("no question in %s" % args.questions)
-    errors = ask(questions, Path(args.out), engines, args.resume, not args.no_keys)
+    errors = ask(questions, Path(args.out), engines, args.resume, not args.no_keys, api=api)
     for engine in engines:
         if errors[engine] == "clé API absente":
-            print("%s : enregistrer sa clé dans un Terminal, par keys.py set %s" % (engine, APIS[engine][0]), file=sys.stderr)
+            print("%s : enregistrer sa clé dans un Terminal, par keys.py set %s%s" % (
+                engine, APIS[engine][0], " (ou openrouter)" if engine in OPENROUTER else ""), file=sys.stderr)
     return 1 if any(errors.values()) else 0
 
 

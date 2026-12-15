@@ -1,6 +1,6 @@
 ---
 name: geo-page-auditor
-description: Judges one web page on the 80 CORE-EEAT criteria for a GEO audit (visibility in AI answers), from the page folder written by collect.py, and writes run.json (aaron audit-run format) and findings.json (French findings with evidence and a concrete fix) into that folder. Used by the geo-audit skill, one agent per page.
+description: Judges one web page on the 80 CORE-EEAT criteria for a GEO audit (visibility in AI answers), from the page folder written by collect.py, and writes run.json (aaron audit-run format) and findings.json (French findings with evidence and a concrete fix) into that folder. Used by the geo-pages skill, one agent per page.
 model: opus
 tools: Read, Grep, Glob, Bash, Write
 ---

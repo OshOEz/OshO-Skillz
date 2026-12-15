@@ -7,6 +7,7 @@ Facts, scores and findings are copied from the files as they are; the global sco
 "cited" of each citation-test question, from its sources: "page auditée", "domaine", "sous-domaine" or "non".
 moteurs/*.json (see engines.py) become "engines", in the same form, in the order of engines.py.
 chatgpt.json (see chatgpt.py), when there, becomes "chatgpt" with the site's level among the pages cited and read.
+claude.json ([{"question", "sources"}], Claude's web search), when there, is the citation test; else editorial.json's.
 editorial.json gives only brand, domain, date, summary, authority, citation_test, chatgpt_notes, actions, limits.
 Standard library only.
 """
@@ -143,10 +144,18 @@ def build(audit_dir, editorial):
     def level(sources):
         return cited(sources or [], audited, editorial.get("domain") or "")
 
+    claude = _read(audit / "claude.json", "claude", list, None, domain_errors)
+    if claude:
+        report["citation_test"] = {"engine": "Claude (recherche web)", "questions": claude}
     test = report.get("citation_test") or {}
     if test.get("questions"):
-        report["citation_test"] = dict(test, questions=[dict(q, cited=level(q.get("sources")))
-                                                        for q in _dicts(test["questions"])])
+        questions = []
+        for q in _dicts(test["questions"]):
+            listed = isinstance(q.get("sources"), list)
+            if not listed:  # the answer was not read, which is not "not cited"
+                domain_errors.append({"step": "claude", "message": "sources illisibles (liste attendue) : %s" % q.get("question")})
+            questions.append(dict(q, sources=q["sources"] if listed else [], cited=level(q["sources"]) if listed else None))
+        report["citation_test"] = dict(test, questions=questions)
     titles = [(_host(p["url"]),) + _forms(title, _host(p["url"])) + (p["url"],) for p in pages
               for title in _titles(p["facts"]) if _words(title)]
 
