@@ -105,13 +105,11 @@ def _titles(facts):
 
 
 def _forms(title, host):
-    """A title, and the same without the site's name that pages or Google add at its end."""
+    """(the whole title, the same without the site's name that pages or Google add at its end, or None)"""
     parts = re.split(r"\s+[-–—|·]\s+", str(title or ""))
     brand = host.split(".")[-2] if host.count(".") else host
-    forms = {_words(title)}
-    if len(parts) > 1 and brand in _words(parts[-1]).split():
-        forms.add(_words(" ".join(parts[:-1])))
-    return forms - {""}
+    named = len(parts) > 1 and brand in _words(parts[-1]).split()
+    return _words(title), (_words(" ".join(parts[:-1])) if named else "") or None
 
 
 def _located(sources, titles):
@@ -119,11 +117,11 @@ def _located(sources, titles):
     out = []
     for p in sources:
         if p.get("exact") is False:
-            words, cut = _words(p.get("title")), str(p.get("title") or "").rstrip().endswith(("...", "…"))
-            site = _host(str(p.get("url")))
-            forms = _forms(p.get("title"), site)
-            same = {url for host, title, url in titles if host == site and (
-                title in forms or cut and len(words) > 15 and title.startswith(words))}
+            cut, site = str(p.get("title") or "").rstrip().endswith(("...", "…")), _host(str(p.get("url")))
+            whole, short = _forms(p.get("title"), site)
+            # Never short against short: "Tarifs - Exemple Pro" is not "Tarifs - Exemple Particuliers".
+            same = {url for host, title, shorter, url in titles if whole and host == site and (
+                whole in (title, shorter) or short == title or cut and len(whole) > 15 and title.startswith(whole))}
             if len(same) == 1:  # two audited pages with the same title: no telling which
                 p = dict(p, url=same.pop(), exact=True)
         out.append(p)
@@ -149,8 +147,8 @@ def build(audit_dir, editorial):
     if test.get("questions"):
         report["citation_test"] = dict(test, questions=[dict(q, cited=level(q.get("sources")))
                                                         for q in _dicts(test["questions"])])
-    titles = [(_host(p["url"]), form, p["url"]) for p in pages for title in _titles(p["facts"])
-              for form in _forms(title, _host(p["url"]))]
+    titles = [(_host(p["url"]),) + _forms(title, _host(p["url"])) + (p["url"],) for p in pages
+              for title in _titles(p["facts"]) if _words(title)]
 
     def answers(chat):
         questions = []

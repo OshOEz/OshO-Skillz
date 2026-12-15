@@ -147,6 +147,7 @@ class FakePage:
     def __init__(self, clock, text=lambda t: "", box=lambda t: True, gate=lambda t: False):
         self.clock, self.start, self.text, self.box, self.gate = clock, clock.now, text, box, gate
         self.fronts, self.clicks, self.closed = [], [], False
+        self.label, self.panel = "Refuser", False
         self.about = "En cliquant, vous acceptez nos conditions d'utilisation"
 
     def age(self):
@@ -162,7 +163,7 @@ class FakePage:
         self.fronts.append(self.age())
 
     def locator(self, selector):
-        shown = self.box if selector == chatgpt.BOX else lambda t: True
+        shown = {chatgpt.BOX: self.box, chatgpt.PANEL: lambda t: self.panel}.get(selector, lambda t: True)
         one = SimpleNamespace(is_visible=lambda: shown(self.age()), inner_text=lambda: self.text(self.age()),
                               click=lambda timeout: None)
         one.first = one
@@ -171,7 +172,7 @@ class FakePage:
     def get_by_role(self, role, name):
         shown = self.gate if any(name.search(x) for x in ("continuer", "refuser", "fermer")) else lambda t: False
         one = SimpleNamespace(is_visible=lambda: shown(self.age()), click=lambda timeout=0: self.clicks.append(name.pattern),
-                              evaluate=lambda script: self.about)
+                              evaluate=lambda script: self.about, inner_text=lambda: self.label)
         one.first = one
         return one
 
@@ -272,8 +273,12 @@ def test_only_terms_hold_the_tab_and_only_cookies_are_refused():
         assert not chatgpt.at_gate(page, site(gate=gate)) and not chatgpt.refuse_cookies(page) and page.clicks == []
         page.about = "Nos conditions d'utilisation et nos cookies"
         assert not chatgpt.refuse_cookies(page) and page.clicks == []
-        page.about = "Nous utilisons des cookies pour mesurer l'audience"
+        page.about = "Cookies et politique de confidentialité"
+        assert not chatgpt.refuse_cookies(page) and page.clicks == []
+        page.label = "Refuser les cookies non essentiels"
         assert chatgpt.refuse_cookies(page) and len(page.clicks) == 1
+        page.about, page.label = "Nous utilisons des cookies pour mesurer l'audience", "Refuser"
+        assert chatgpt.refuse_cookies(page) and len(page.clicks) == 2
 
 
 def test_enter_never_presses_a_panel():

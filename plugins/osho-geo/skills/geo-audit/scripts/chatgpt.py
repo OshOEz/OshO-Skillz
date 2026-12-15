@@ -216,9 +216,11 @@ def visible(locator):
 
 
 def around(button):
-    """The text a button is about: that of its nearest ancestor that says something."""
+    """The text a button is about: its dialog's, else that of its nearest ancestor that says something."""
     try:
-        return button.first.evaluate("""e => { let p = e; while (p.parentElement && p.parentElement !== document.body
+        return button.first.evaluate("""e => { let p = e.closest('dialog, [role=dialog], [aria-modal=true]');
+            if (p) return (p.innerText || '').slice(0, 3000);
+            p = e; while (p.parentElement && p.parentElement !== document.body
             && (p.innerText || '').length < 60) p = p.parentElement; return (p.innerText || '').slice(0, 3000); }""")
     except Exception:
         return ""
@@ -234,7 +236,7 @@ def at_gate(page, site):
     return visible(button) and bool(re.search(r"conditions|terms|confidentialit|privacy", around(button), re.I))
 
 
-TERMS = re.compile(r"conditions (d.utilisation|g.n.rales)|terms of|j.accepte|vous acceptez|you (accept|agree)|i agree", re.I)
+TERMS = re.compile(r"conditions|terms|confidentialit|privacy|j.accepte|vous acceptez|you (accept|agree)|i agree", re.I)
 
 
 def refuse_cookies(page, beside_terms=False):
@@ -244,8 +246,10 @@ def refuse_cookies(page, beside_terms=False):
         r"refuser|reject|decline|uniquement n.cessaires|only necessary|nécessaires uniquement", re.I))
     if not visible(button):
         return False
-    text = around(button)
-    if not re.search(r"cookie", text, re.I) or TERMS.search(text) and not beside_terms:
+    text, name = around(button), button.first.inner_text()
+    if not re.search(r"cookie", text, re.I):
+        return False
+    if TERMS.search(text) and not beside_terms and not re.search(r"cookie", name, re.I):
         return False
     button.first.click(timeout=5000)
     return True
@@ -322,8 +326,9 @@ def bodies(finished):
     return out
 
 
-IN_A_FIELD = """() => { const e = document.activeElement;
-  return !!e && (e.isContentEditable || e.matches('textarea, input, [role=textbox]')); }"""
+PANEL = "dialog[open], [role=dialog], [aria-modal=true]"
+IN_A_FIELD = """() => { const e = document.activeElement;  // the message box, not a panel's e-mail field or button
+  return !!e && !e.closest('%s') && (e.isContentEditable || e.matches('textarea, input[type=text], [role=textbox]')); }""" % PANEL
 
 
 def ask(page, question, signed_in, site, desk):
@@ -348,7 +353,8 @@ def ask(page, question, signed_in, site, desk):
             if page.evaluate(IN_A_FIELD):
                 page.keyboard.press("Enter")
                 break
-        else:  # something keeps the focus, a panel maybe: Enter would press its button
+        else:  # something keeps the focus: Enter would press its button. If it is a panel, the user settles it
+            yield from person(page, site, desk, lambda: not visible(page.locator(PANEL)), lambda: True)
             return None, {"queries": [], "read": [], "cited": []}, []
         yield from wait_answer(page, lambda: best(bodies(list(finished)), site.parse)[0], site, desk)
         seen = bodies(list(finished))
