@@ -1,6 +1,6 @@
 # Test de citation : les questions, et Claude
 
-L'autre moteur, ChatGPT, est décrit dans `references/chatgpt.md` ; les questions sont les mêmes.
+Les autres moteurs sont décrits dans `references/moteurs.md` ; les questions sont les mêmes.
 
 Mesure simple : quand on pose à un moteur de réponse les questions des clients du site, une page auditée, ou à défaut le domaine, figure-t-elle dans les sources ?
 
@@ -22,10 +22,10 @@ Résultat, dans `editorial.json` (étape 9 du skill) :
 
 Limites à ajouter dans `limits` du rapport, telles quelles :
 
-- Sans relevé ChatGPT : « Test de citation : un seul moteur interrogé (la recherche web de Claude). »
+- Sans aucun autre moteur : « Test de citation : un seul moteur interrogé (la recherche web de Claude). »
 - « Test de citation, Claude : recherche faite depuis les États-Unis, les résultats peuvent différer en France. »
 - « Test de citation : une seule passe ; les réponses des moteurs varient d'une fois à l'autre. »
 
 ## Sans outil de recherche web
 
-Ne pas poser les questions autrement (pas de navigateur, pas d'autre service). Mettre `"citation_test": {"engine": "", "questions": []}` : si ChatGPT n'a pas répondu non plus, le rapport affiche la section « non mesuré ». Ajouter dans `limits` : « Test de citation non mesuré : aucun outil de recherche web disponible. »
+Ne pas poser les questions autrement (pas de navigateur, pas d'autre service). Mettre `"citation_test": {"engine": "", "questions": []}` : si aucun autre moteur n'a répondu non plus, le rapport affiche la section « non mesuré ». Ajouter dans `limits` : « Test de citation non mesuré : aucun outil de recherche web disponible. »

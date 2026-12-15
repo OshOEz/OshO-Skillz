@@ -131,9 +131,10 @@ Say *"audit GEO"* with one or more URLs, or a site: the skill samples its sitema
 |---|---|---|
 | **Measured** | Tags and headings, JSON-LD, robots meta, text before the first H2, FAQPage and tables, AI bots in robots.txt, llms.txt, Wikidata | Standard-library Python scripts |
 | **Judged** | The 80 CORE-EEAT criteria of each home, service, article or other page, each with a quote from the page as evidence; domain authority findings | One `geo-page-auditor` agent (Opus) per page; `score.py` computes the score |
-| **Citation test** | Is an audited page, or the domain, among the sources for 10 to 20 customer questions (no brand name, no URL), checked by you first | Two engines, one pass each: Claude's web search (from the US) and ChatGPT |
+| **Citation test** | Is an audited page, or the domain, among the sources for 10 to 20 customer questions (no brand name, no URL), checked by you first | One pass per engine: Claude's web search (from the US), then ChatGPT, Google AI Overviews, Google AI Mode and Perplexity; DuckDuckGo and Meta AI on request. `engines.py` drives a visible Chrome, without an account; you solve the human checks and accept the terms |
+| **API keys** (optional) | Gemini, Grok and Mistral, and the official API instead of the browser for ChatGPT and Perplexity; **untested** so far with a real key | You type each key yourself in a Terminal (`keys.py set gemini`); it goes to the macOS keychain, which asks you at each audit. No key ever goes through the model |
 | **Behind ChatGPT's answers** | The pages ChatGPT reads, the ones it keeps, the pages of the site it reads and never cites, and with a signed-in profile (**untested**) the searches it runs | `chatgpt.py` drives a visible Chrome with Playwright (`uv run`), signed out by default. OpenAI's terms forbid extracting output by program: with `--signed-in`, the account is at risk |
-| **Not measured** | Citations in Gemini or Perplexity (they need their APIs); backlinks and traffic without a connector; pages rendered by JavaScript | A page with no text in its served HTML is flagged, not scored |
+| **Not measured** | Copilot and DeepSeek (they need an account); backlinks and traffic without a connector; pages rendered by JavaScript | A page with no text in its served HTML is flagged, not scored |
 
 The cover score is the mean of the page scores. A page score shows its coverage: criteria nothing could observe are left out and listed as not measured, and a page with too few observed criteria gets no score. About and contact pages are not scored; they serve as evidence for the trust criteria. Passage citability and domain authority are shown apart and never enter the score. With an Ahrefs or Semrush MCP connector, domain authority is scored on aaron's CITE grid; that part is **untested** so far with a real account. Without one, authority gets findings, no score.
 
@@ -144,12 +145,13 @@ rapport.html      French client report with a PDF download button, published as 
 rapport.pdf       the same, printed by headless Chrome (without Chrome: print rapport.html from the browser)
 report.json       everything the report shows, assembled by assemble.py from the files below and editorial.json
 editorial.json    the parts Claude writes: summary, action plan, citation test questions and sources, limits
-chatgpt.json      pages ChatGPT read and cited per question (chatgpt.py)
+chatgpt.json      pages ChatGPT read and cited per question
+moteurs/          the same for each other engine (engines.py)
 domain.json       AI bots in robots.txt, llms.txt, Wikidata (collect.py domain)
 pages/<slug>/     page.html, page.json (script facts, collect.py pages), run.json (80 criteria), findings.json, score.json
 ```
 
-Audited URLs go nowhere but the audited site, except the brand name to Wikidata, the domain to a connector you chose, the questions (never the URLs) to ChatGPT unless you decline, and the report to your private artifact. The folder holds a client's pages and findings: keep it out of public repos.
+Audited URLs go nowhere but the audited site, except the brand name to Wikidata, the domain to a connector you chose, the questions (never the URLs) to the engines you keep, and the report to your private artifact. The folder holds a client's pages and findings: keep it out of public repos.
 
 ## Repository layout
 

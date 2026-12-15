@@ -255,7 +255,7 @@ def test_citation_compares_engines():
     cit = section(render.render(r, CSS), "Êtes-vous cité ?")
     first = [a for a in re.findall(r'<article class="question">.*?</article>', cit, re.S) if "des combles" in a][0]
     assert re.findall(r'<span class="cited[^"]*">([^<]*)</span>', first) == ["Claude : page auditée",
-                                                                            "ChatGPT : domaine"], first
+                                                                            "ChatGPT : autre page"], first
     assert cit.count('<article class="question">') == 4 and "non posée" in cit, cit
     del r["citation_test"]
     cit = section(render.render(r, CSS), "Êtes-vous cité ?")
@@ -285,6 +285,34 @@ def test_chatgpt_section():
     assert "lu, non cité" in part and "Aucune recherche web relevée" in part, part
     assert "<b>Accueil</b>" not in part and "&lt;b&gt;Accueil&lt;/b&gt;" in part, "escaped"
     assert re.search(r"guide\.example</span>.*?cité dans 1, lu dans 1", part), "domains: questions cited, questions read"
+
+
+def many():
+    """Claude, ChatGPT, and two more engines."""
+    page = {"url": "https://exemple.fr/combles", "title": "<i>Combles</i>", "own": True}
+    google = {"url": "https://guide.example/", "title": "Guide <b>", "exact": False}
+    question = "Combien coûte l'isolation des combles ?"
+    return dict(report(), chatgpt=chatgpt(), engines=[
+        {"engine": "Google, Aperçu IA", "error": None, "questions": [
+            {"question": question, "cited": [page, google], "cited_level": "page auditée", "read_level": "page auditée"},
+            {"question": "Quelles aides pour isoler ?", "cited": [], "cited_level": "absent", "read_level": "absent"}]},
+        {"engine": "Perplexity (API)", "error": "panne", "questions": [
+            {"question": question, "cited": [google], "cited_level": "non", "read_level": "non"},
+            {"question": "Quelles aides pour isoler ?", "cited": [], "cited_level": None, "read_level": None}]}])
+
+
+def test_many_engines_in_a_table():
+    out = render.render(many(), CSS)
+    cit = section(out, "Êtes-vous cité ?")
+    heads = re.findall(r"<th>(.*?)</th>", cit)
+    assert heads == ["Question", "Claude", "ChatGPT", "Google, Aperçu IA", "Perplexity"], heads
+    row = [r for r in re.findall(r"<tr>.*?</tr>", cit) if "Quelles aides pour isoler" in r][0]
+    assert re.findall(r'<span class="cited[^"]*">([^<]*)</span>', row) == ["non cité", "non posée", "pas de réponse IA", "non relevé"], row
+    assert "Pas de réponse IA : 1." in cit and "Relevé interrompu." in cit, cit
+    assert '<span class="value">1 sur 1</span><span class="label">site cité par Google, Aperçu IA</span>' in out
+    assert '<span class="value">0 sur 1</span><span class="label">site cité par Perplexity (API)</span>' in out
+    assert "Guide &lt;b&gt; <small>guide.example</small>" in cit and 'href="https://guide.example/"' not in cit, "no address, no link"
+    assert re.search(r'class="ours"><span>exemple.fr</span>.*?par \d moteur', cit), cit
 
 
 def test_unread_answer_is_not_a_miss():

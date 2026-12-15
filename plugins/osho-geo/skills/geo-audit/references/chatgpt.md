@@ -6,8 +6,8 @@
 
 | Mode | Commande | Ce qu'on obtient |
 |---|---|---|
-| Sans compte (par défaut) | `uv run "$G/scripts/chatgpt.py" ask "$A/questions.txt" --out "$A/chatgpt.json"` | Pages lues et citées. Profil neuf à chaque fois : réponses non personnalisées. |
-| Connecté (**non testé**) | `uv run "$G/scripts/chatgpt.py" login` une fois, puis la même commande avec `--signed-in` | En plus, le texte des recherches lancées. Réponses influencées par le compte. |
+| Sans compte (par défaut) | `engines.py`, moteur `chatgpt` : voir `references/moteurs.md` | Pages lues et citées. Profil neuf à chaque fois : réponses non personnalisées. |
+| Connecté (**non testé**) | `uv run "$G/scripts/chatgpt.py" login` une fois, puis `uv run "$G/scripts/chatgpt.py" ask "$A/questions.txt" --out "$A/chatgpt.json" --signed-in` | En plus, le texte des recherches lancées. Réponses influencées par le compte. |
 
 Les conditions d'OpenAI interdisent d'extraire les réponses par programme : l'utilisateur l'a lu en validant les questions (étape 8). Le mode connecté ne se lance que s'il le demande, et jamais avant cet avertissement et son oui : « En mode connecté, c'est ton compte qui pose les questions : OpenAI peut le suspendre. On y va ? »
 

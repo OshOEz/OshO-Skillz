@@ -130,6 +130,27 @@ def test_chatgpt_levels():
         assert "illisible" in assemble.build(tmp, EDITORIAL)["domain_facts"]["errors"][0]["message"]
 
 
+def test_engines_merged_in_order():
+    with tempfile.TemporaryDirectory() as tmp:
+        write(Path(tmp, "pages", "a", "page.json"), {"url": "https://exemple.fr/combles", "page_type": "service", "errors": [],
+                                                    "onpage": {"title": "Isoler ses combles | Exemple", "headings": {"h1": ["Isoler ses combles"]}}})
+        google = lambda title, url="https://exemple.fr/": {"url": url, "title": title, "exact": False}  # noqa: E731
+        write(Path(tmp, "moteurs", "perplexity.json"), {"engine": "Perplexity", "questions": []})
+        write(Path(tmp, "moteurs", "google-apercu.json"), {"engine": "Google, Aperçu IA", "questions": [
+            {"question": "q1", "cited": [google("Isoler ses combles - Exemple")]},
+            {"question": "q2", "cited": [google("Isoler ses combles ...")]},
+            {"question": "q3", "cited": [google("Autre page - Exemple")]},
+            {"question": "q4", "cited": [google("Isoler ses combles | Exemple", "https://autre.example/")]},
+            {"question": "q5", "cited": [], "absent": True}, {"question": "q6", "cited": []}]})
+        write(Path(tmp, "moteurs", "casse.json"), "{")
+        report = assemble.build(tmp, EDITORIAL)
+    assert [x["engine"] for x in report["engines"]] == ["Google, Aperçu IA", "Perplexity"], report["engines"]
+    assert [q["cited_level"] for q in report["engines"][0]["questions"]] == [
+        "page auditée", "page auditée", "domaine", "non", "absent", None], report["engines"][0]
+    assert report["engines"][0]["questions"][0]["cited"][0]["url"] == "https://exemple.fr/combles"
+    assert any("casse.json" in x["message"] for x in report["domain_facts"]["errors"])
+
+
 def test_renders_and_cli():
     with tempfile.TemporaryDirectory() as tmp:
         audit(tmp)

@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -161,16 +162,15 @@ def test_a_still_page_is_not_an_answer_yet():
 def test_stops_after_two_unread_questions():
     empty = {"queries": [], "read": [], "cited": []}
     asked, result = [], {"questions": []}
-    real = chatgpt.ask
-    chatgpt.ask = lambda page, question, signed_in: (asked.append(question), (None, dict(empty), []))[1]
+    site = SimpleNamespace(name="X", retry=" Cherche sur le web.", ask=lambda page, question, signed_in, site: (
+        asked.append(question), (None, dict(empty), []))[1])
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, Path(tmp, "c.json"))
+            chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, Path(tmp, "c.json"),
+                            site=site)
         raise AssertionError("must stop")
     except chatgpt.Stop:
         pass
-    finally:
-        chatgpt.ask = real
     assert len(asked) == 4 and [q["found_at"] for q in result["questions"]] == [None, None], (asked, result)
 
 
@@ -179,22 +179,18 @@ def test_resume_asks_only_what_is_missing():
     old = {"mode": "sans compte", "questions": [
         {"question": "q1", "found_at": "u", "read": [{"url": "https://exemple.fr/"}]}, {"question": "q2", "found_at": None}]}
     asked = []
-    real = chatgpt.ask
-    chatgpt.ask = lambda page, question, signed_in: (asked.append(question), (
-        "v", {"queries": [], "read": [{"url": "https://exemple.fr/", "title": ""}], "cited": []}, []))[1]
-    try:
-        with tempfile.TemporaryDirectory() as tmp:
-            out = Path(tmp, "c.json")
-            out.write_text(json.dumps(old), encoding="utf-8")
-            kept = chatgpt.already_read(out, "sans compte")
-            assert chatgpt.already_read(out, "connecté") == {} == chatgpt.already_read(Path(tmp, "absent"), "connecté")
-            for broken in ("[1]", "{", '{"mode": "sans compte"}', '{"mode": "sans compte", "questions": ["x"]}'):
-                Path(tmp, "b.json").write_text(broken, encoding="utf-8")
-                assert chatgpt.already_read(Path(tmp, "b.json"), "sans compte") == {}, broken
-            result = {"questions": []}
-            chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, out, kept)
-    finally:
-        chatgpt.ask = real
+    site = SimpleNamespace(name="X", retry=None, ask=lambda page, question, signed_in, site: (asked.append(question), (
+        "v", {"queries": [], "read": [{"url": "https://exemple.fr/", "title": ""}], "cited": []}, []))[1])
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp, "c.json")
+        out.write_text(json.dumps(old), encoding="utf-8")
+        kept = chatgpt.already_read(out, "sans compte")
+        assert chatgpt.already_read(out, "connecté") == {} == chatgpt.already_read(Path(tmp, "absent"), "connecté")
+        for broken in ("[1]", "{", '{"mode": "sans compte"}', '{"mode": "sans compte", "questions": ["x"]}'):
+            Path(tmp, "b.json").write_text(broken, encoding="utf-8")
+            assert chatgpt.already_read(Path(tmp, "b.json"), "sans compte") == {}, broken
+        result = {"questions": []}
+        chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, out, kept, site)
     assert asked == ["q2", "q3"], asked
     assert [(q["question"], q["found_at"]) for q in result["questions"]] == [("q1", "u"), ("q2", "v"), ("q3", "v")], result
 
