@@ -167,6 +167,28 @@ def test_stops_after_two_unread_questions():
     assert len(asked) == 4 and [q["found_at"] for q in result["questions"]] == [None, None], (asked, result)
 
 
+def test_resume_asks_only_what_is_missing():
+    """The answers already read are kept, in the order of the file; unread and new questions are asked."""
+    old = {"mode": "sans compte", "questions": [
+        {"question": "q1", "found_at": "u", "read": [{"url": "https://exemple.fr/"}]}, {"question": "q2", "found_at": None}]}
+    asked = []
+    real = chatgpt.ask
+    chatgpt.ask = lambda page, question, signed_in: (asked.append(question), (
+        "v", {"queries": [], "read": [{"url": "https://exemple.fr/", "title": ""}], "cited": []}, []))[1]
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp, "c.json")
+            out.write_text(json.dumps(old), encoding="utf-8")
+            kept = chatgpt.already_read(out, "sans compte")
+            assert chatgpt.already_read(out, "connecté") == {} == chatgpt.already_read(Path(tmp, "absent"), "connecté")
+            result = {"questions": []}
+            chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, out, kept)
+    finally:
+        chatgpt.ask = real
+    assert asked == ["q2", "q3"], asked
+    assert [(q["question"], q["found_at"]) for q in result["questions"]] == [("q1", "u"), ("q2", "v"), ("q3", "v")], result
+
+
 def test_unfinished_run_says_so():
     """Killed or unable to start: the file never looks complete, and an older one is replaced."""
     with tempfile.TemporaryDirectory() as tmp:

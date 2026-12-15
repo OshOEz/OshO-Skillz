@@ -6,10 +6,11 @@
 """Asks ChatGPT each question in a visible Chrome and records what it searched, read and cited.
 
 Usage:
-  uv run chatgpt.py ask <questions.txt> --out <chatgpt.json> [--signed-in]
+  uv run chatgpt.py ask <questions.txt> --out <chatgpt.json> [--signed-in] [--resume]
   uv run chatgpt.py login        opens Chrome on the script's own profile; sign in there, then close the window
 
 Signed out (default): fresh temporary profile, no account; gives the pages read and cited.
+--resume: keeps the answers already read in <chatgpt.json> and asks the other questions.
 --signed-in: uses the profile of `login`; also gives the search queries, which only that mode returns.
 The network address is never relied on: every response is read and the one that holds the search is kept.
 When none is recognised, <out>-inconnu.txt lists the key paths that hold web addresses, and nothing else of the
@@ -20,6 +21,7 @@ Only `ask` needs Playwright; the parsing is standard library.
 """
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -260,7 +262,16 @@ def ask(page, question, signed_in):
     return where, found, seen
 
 
-def run(questions, out, signed_in):
+def already_read(out, mode):
+    """{question: record} of the answers an interrupted run did read, in the same mode."""
+    try:
+        old = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {q["question"]: q for q in old["questions"] if q.get("found_at")} if old.get("mode") == mode else {}
+
+
+def run(questions, out, signed_in, resume=False):
     result = {"engine": "ChatGPT", "mode": "connecté" if signed_in else "sans compte",
               "observed_at": date.today().isoformat(), "asked": len(questions), "questions": [],
               "error": "relevé non terminé"}
@@ -268,8 +279,12 @@ def run(questions, out, signed_in):
     def save():
         out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
+    kept = already_read(out, result["mode"]) if resume else {}
+    result["questions"] = [kept[q] for q in questions if q in kept]
     save()  # an earlier run must not pass for this one
     try:
+        if sys.platform == "darwin":  # a sleeping Mac freezes the run; ends with this process
+            subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
         from playwright.sync_api import sync_playwright
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, sync_playwright() as p:
@@ -279,7 +294,7 @@ def run(questions, out, signed_in):
             context = p.chromium.launch_persistent_context(str(PROFILE) if signed_in else tmp, **options)
             try:
                 ask_all(context.pages[0] if context.pages else context.new_page(), questions, signed_in, result,
-                        save, out)
+                        save, out, kept)
             finally:
                 try:
                     context.close()
@@ -292,10 +307,13 @@ def run(questions, out, signed_in):
     return result
 
 
-def ask_all(page, questions, signed_in, result, save, out):
+def ask_all(page, questions, signed_in, result, save, out, kept=()):
+    records = dict(kept)
     unread = 0  # in a row
     for i, question in enumerate(questions, 1):
-        if i > 1:
+        if question in kept:
+            continue
+        if len(records) > len(kept):
             page.wait_for_timeout(PAUSE * 1000)
         forced = False
         where, found, seen = ask(page, question, signed_in)
@@ -303,7 +321,8 @@ def ask_all(page, questions, signed_in, result, save, out):
             forced = True
             page.wait_for_timeout(PAUSE * 1000)
             where, found, seen = ask(page, question + " Cherche sur le web.", signed_in)
-        result["questions"].append(dict(question=question, forced=forced, found_at=where, **found))
+        records[question] = dict(question=question, forced=forced, found_at=where, **found)
+        result["questions"] = [records[q] for q in questions if q in records]
         save()
         print("%d/%d : %s" % (i, len(questions), "%d recherches, %d pages lues, %d citées" % (
             len(found["queries"]), len(found["read"]), len(found["cited"])) if where else "non relevée"), flush=True)
@@ -335,6 +354,7 @@ def main(argv=None):
     a.add_argument("questions", help="text file, one question per line")
     a.add_argument("--out", required=True)
     a.add_argument("--signed-in", action="store_true")
+    a.add_argument("--resume", action="store_true")
     args = p.parse_args(argv)
     if args.command == "login":
         return login()
@@ -344,7 +364,7 @@ def main(argv=None):
         p.error("no question in %s" % args.questions)
     if args.signed_in and not PROFILE.exists():
         p.error("no signed-in profile: run `chatgpt.py login` first")
-    result = run(questions, Path(args.out), args.signed_in)
+    result = run(questions, Path(args.out), args.signed_in, args.resume)
     if result["error"]:
         print("arrêt : %s" % result["error"], file=sys.stderr)
         return 1

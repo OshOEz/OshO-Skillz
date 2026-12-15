@@ -229,7 +229,7 @@ def score_remark(page):
     if score.get("blocked"):
         return "critères bloquants en échec : %s" % e(", ".join(score.get("vetoes") or []))
     if score.get("capped"):
-        return "note plafonnée à 59 (critère bloquant %s)" % e(", ".join(score.get("vetoes") or []))
+        return "critère bloquant en échec (%s), note plafonnée à 59 au plus" % e(", ".join(score.get("vetoes") or []))
     if score.get("score") is None:
         return e(why_no_score(score))
     return ""
@@ -396,7 +396,7 @@ def page_section(page):
     else:
         out += " Noté sur %s.</p>" % e(coverage(score))
         if score.get("capped"):
-            out += "<p>Note plafonnée à 59 : critère bloquant en échec (%s).</p>" % e(
+            out += "<p>Critère bloquant en échec (%s) : la note ne peut pas dépasser 59.</p>" % e(
                 ", ".join(score.get("vetoes") or []))
         out += bars(score.get("dimensions") or {})
     if score and score.get("not_measured"):
