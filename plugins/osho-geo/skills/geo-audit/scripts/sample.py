@@ -7,6 +7,7 @@ exit 2 with {"error": "no-sitemap"} when the sitemap yields no URL. Standard lib
 """
 import argparse
 import json
+import re
 import subprocess
 import sys
 from collections import Counter
@@ -41,6 +42,12 @@ def _host(url):
     return host[4:] if host.startswith("www.") else host
 
 
+def _language(url):
+    """Language prefix of the path ("en" for /en/x), empty without one."""
+    first = urlsplit(url).path.lower().split("/")[1:2]
+    return first[0] if first and re.fullmatch(r"[a-z]{2}(-[a-z]{2})?", first[0]) else ""
+
+
 def _minutes(urls):
     return sum(MINUTES.get(classify(u), 4) for u in urls)
 
@@ -54,10 +61,14 @@ def build(urls, per_type=3):
     groups = {}
     for url in urls:
         groups.setdefault(classify(url), []).append(url)
+    # Main language: the pages without a prefix if there are any besides the home page, else the most common prefix.
+    languages = Counter(_language(u) for u in urls if classify(u) != "accueil")
+    main_language = "" if not languages or "" in languages else languages.most_common(1)[0][0]
     picked = []
     for page_type in TYPES:
-        # Shortest paths first, to prefer parent pages over their children.
-        for url in sorted(groups.get(page_type, []), key=lambda u: (len(urlsplit(u).path), u))[:per_type]:
+        # Main language, then shortest paths first, to prefer parent pages over their children.
+        for url in sorted(groups.get(page_type, []),
+                          key=lambda u: (_language(u) != main_language, len(urlsplit(u).path), u))[:per_type]:
             picked.append({"url": url, "type": page_type})
     return {
         "total": len(urls),

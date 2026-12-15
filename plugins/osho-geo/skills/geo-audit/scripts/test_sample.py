@@ -46,6 +46,16 @@ def test_home_always_in_sample():
     assert {"url": SITE + "/", "type": "accueil"} in out["sample"], out["sample"]
 
 
+def test_main_language_first():
+    """Translated pages (/en/…) come after the pages of the site's main language."""
+    out = sample.build([SITE + p for p in ("/", "/en/", "/en/a", "/en/b", "/reparation", "/points-de-collecte")], 2)
+    picked = [p["url"] for p in out["sample"] if p["type"] == "autre"]
+    assert picked == [SITE + "/reparation", SITE + "/points-de-collecte"], picked
+    out = sample.build([SITE + p for p in ("/", "/fr/aa", "/fr/bb", "/en/a")], 2)
+    picked = [p["url"] for p in out["sample"] if p["type"] == "autre"]
+    assert picked == [SITE + "/fr/aa", SITE + "/fr/bb"], picked
+
+
 def test_same_domain_only():
     urls = [SITE + "/", SITE + "/contact", "https://www.exemple.fr/services", "https://autre.com/blog/x"]
     out = sample.build(urls)
