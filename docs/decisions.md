@@ -1,6 +1,6 @@
 # Decisions
 
-**Reference upstream plugins, never vendor them.** Third-party plugins are installed from their own marketplaces with `autoUpdate: true`, so we always get the latest version. Mantis is the exception, pinned on purpose (see below).
+**Reference upstream plugins, never vendor them.** Third-party plugins are installed from their own marketplaces with `autoUpdate: true`, so we always get the latest version. Mantis is the exception, pinned on purpose, and osho-geo copies what it builds on (see below).
 
 **Hooks live in the osho-core plugin, not in `settings.json`.** Versioned, and installed or removed in one command. Exception: rtk's hook, which `rtk init -g` manages itself.
 
@@ -15,6 +15,8 @@
 **Homebrew Python and Node, first on PATH.** No pyenv/nvm; `uv tool` runs on Homebrew's Python.
 
 **Mantis is pinned to an accepted commit of the fork `OshOEz/mantis` (`plugins/osho-mantis/mantis.lock`), updated only through `/mantis-update` on the maintainer's yes.** Each osho-mantis subagent reads the `SKILL.md` of its stage from the clone in `~/.local/share/mantis`; its 19 descriptions cost nothing in other sessions, and Mantis (Apache-2.0) stays outside this MIT repo. Subagents follow those prompts, so third-party text runs only once reviewed, and the fork survives if upstream disappears. An audit keeps the commit it started with (`mantis_commit` in its `state.json`) across resumes, even if the pin moves meanwhile, and `/mantis-update` analyses on a temporary clone, so it never repoints the shared copy under a running audit.
+
+**osho-geo copies third-party content, with attribution, instead of referencing it.** Files of aaron-marketing-skills (Apache-2.0), geo-seo-claude (MIT) and ayrank-skills (MIT) live in the plugin, each source with its license, commit and files in `plugins/osho-geo/NOTICE`, and each modified file says so in its first line. The maintainer does not want to depend on those repositories, and the copied scoring grid must not change between two audits of the same site. Pinning aaron with a lock file cloned on first use, as for Mantis, was weighed and set aside: the copy is also where the known errors of geo-seo-claude and ayrank-skills are fixed; of aaron's files only `robots.py` is changed, to add the search and user-fetch AI bots to its list.
 
 **Audit folders are versioned by default, with a guard for public repos.** An audit contains detailed vulnerabilities and exploits. The skill checks visibility with `gh`, recommends not versioning when the repo is public, and asks when visibility is unknown.
 

@@ -1,0 +1,117 @@
+osho-geo
+Copyright (c) 2026 OshOEz. Licensed under MIT (see the repository LICENSE).
+
+This plugin includes third-party files. Each copied file keeps its content;
+each modified file starts with a line "Modified for osho-geo: <what>" and is
+listed below with its change. Paths: S = skills/geo-audit/scripts,
+REF = skills/geo-audit/references (relative to this plugin).
+
+
+1. aaron-marketing-skills
+   Repository: https://github.com/aaron-he-zhu/aaron-marketing-skills
+   License:    Apache License 2.0 (full text: LICENSE-APACHE-2.0)
+   Commit:     3d3699c
+
+   Files taken, unchanged:
+     scripts/connectors/_http.py         -> S/aaron/_http.py
+     scripts/connectors/_loader.py       -> S/aaron/_loader.py
+     scripts/connectors/onpage.py        -> S/aaron/onpage.py
+     scripts/connectors/schema_lint.py   -> S/aaron/schema_lint.py
+     scripts/connectors/sitemap.py       -> S/aaron/sitemap.py
+     scripts/connectors/kg.py            -> S/aaron/kg.py
+     scripts/rubric-score.py             -> S/aaron/rubric-score.py
+     references/framework-catalog.json   -> REF/aaron/framework-catalog.json
+     references/audit-run.schema.json    -> REF/aaron/audit-run.schema.json
+     references/core-eeat-benchmark.md   -> REF/aaron/core-eeat-benchmark.md
+     references/cite-domain-rating.md    -> REF/aaron/cite-domain-rating.md
+     references/scoring-semantics.md     -> REF/aaron/scoring-semantics.md
+     LICENSE                             -> LICENSE-APACHE-2.0
+
+   Files taken, modified:
+     scripts/connectors/robots.py        -> S/aaron/robots.py
+       AI_BOTS adds OAI-SearchBot, Claude-SearchBot and ChatGPT-User
+       (search and user-fetch bots, not training); the --check-ai-bots
+       help text lists them.
+
+   Note: the connectors stay together in S/aaron/ because _loader.py only
+   loads its siblings _http and robots from the same folder. rubric-score.py
+   is called with --catalog REF/aaron/framework-catalog.json (its default
+   catalog path points to the upstream layout).
+
+
+2. geo-seo-claude
+   Repository: https://github.com/zubair-trabzada/geo-seo-claude
+   License:    MIT, Copyright (c) 2026 Zubair Trabzada
+   Commit:     989cae0
+
+   Files taken, unchanged:
+     schema/*.json                       -> REF/schema/*.json
+       article-author, local-business, organization, product-ecommerce,
+       software-saas, website-searchaction: JSON-LD templates for the
+       fix_code of findings.
+
+   Files taken, modified:
+     scripts/citability_scorer.py        -> S/citability.py
+       Standard library only (html.parser instead of requests/bs4/lxml);
+       analyze_html(html) replaces analyze_page_citability(url), no network;
+       French patterns added beside the English ones; paragraphs joined by
+       newlines so the structure bonus is reachable; a capital that only
+       opens a sentence is not counted as a proper noun; study attribution
+       removed from the docstring. Length band and weights unchanged.
+       Block extraction: only top-level h1-h4/p/ul/ol/table are scored
+       (upstream also scored nested ones, so a <p> inside <li>/<td>
+       counted twice); inline text is joined with spaces (upstream
+       get_text(strip=True) glued words across inline tags); noscript,
+       template and role="dialog" elements (cookie banners, modals) are
+       skipped.
+     scripts/fetch_page.py (SSR detection, lines 139-196) -> S/citability.py
+       Rewritten as ssr_hint(html): exact root ids app, root, __next,
+       __nuxt; "client" when a root holds under 200 characters of text and
+       the rest of the body under 200.
+     templates/geo-report-template.html  -> S/render.py
+     templates/geo-report-style.css      -> skills/geo-audit/assets/rapport.css
+       Starting point only. Kept: the overall structure (cover with a
+       score badge and a figure row, then the content), its ids and class
+       names (#cover-section, .geo-score-badge, .cover-meta-grid,
+       #content) and the score bands. The stylesheet, the page layout
+       and the inline script are rewritten: no pandoc, French text, light
+       and dark themes, system fonts (no third-party call), proofs and
+       fix code behind toggles, a print sheet that opens them all.
+
+
+3. ayrank-skills
+   Repository: https://github.com/ay-automate/ayrank-skills
+   License:    MIT, Copyright (c) 2026 ay automate
+   Commit:     75d2d40
+
+   Files taken, unchanged: none.
+   Files taken, modified:
+     skills/ayrank-answer-first-page/check_page.py -> S/check_page.py
+       Checks wrapped in analyze(html) -> dict so they can be imported;
+       JSON-LD that is not an object is skipped; a single mainEntity
+       Question is accepted; acceptedAnswer: null no longer crashes. The CLI prints the same lines.
+     skills/ayrank-ai-crawler-check/SKILL.md (bot table) -> REF/ai-bots.md
+       Only the bot table and its two notes; "Checked by" column (AY Rank
+       API) dropped, ChatGPT-User row added.
+
+
+MIT License text (geo-seo-claude, ayrank-skills; same terms, the copyright
+lines above):
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

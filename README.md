@@ -26,6 +26,7 @@ Only want the plugin, without the toolchain?
 claude plugin marketplace add OshOEz/OshO-Skillz
 claude plugin install osho-core@osho-skillz
 claude plugin install osho-mantis@osho-skillz
+claude plugin install osho-geo@osho-skillz
 ```
 
 ## What you get
@@ -40,8 +41,9 @@ claude plugin install osho-mantis@osho-skillz
 | **osho-core** | this repo | Our own skills and hooks (below) |
 | **osho-whats-up** | this repo | What's up ? release notes for any app (below) |
 | **osho-mantis** | this repo | Security audits with google/mantis on your subscription (below) |
+| **osho-geo** | this repo | GEO audits: is a site understood and cited by AI answer engines (below) |
 
-Third-party plugins are **referenced, never copied**: they auto-update from upstream.
+Third-party plugins are **referenced, never copied**: they auto-update from upstream. One exception: osho-geo copies the grids and scripts it builds on, with attribution ([why](docs/decisions.md)).
 
 ## How the installer works
 
@@ -118,6 +120,36 @@ RESUME.md         checklist to resume after a quota cut
 The live dashboard does everything without the terminal: launch the audit, answer, pause, retry, fix, enter the cost, and export for the developers (the bilan as HTML, or a zip of the whole audit without the session files). The zip is raw: it lists the secrets found in the findings, to rotate, and must travel through a private channel. When no Claude session is listening, the page queues the request and shows the `/mantis-run` command to type.
 
 The folder is meant to be committed (the skill prints the command, never commits itself); on a public repo it asks first, since it contains exploits. Run it only on code you are allowed to test, and have a human check every finding before reporting it.
+
+## osho-geo
+
+GEO audits (will AI answer engines understand, trust and cite a website?) run on your Claude Code subscription, with no API key. Installed by the bootstrap. Its grids, scripts and report style come from [aaron-marketing-skills](https://github.com/aaron-he-zhu/aaron-marketing-skills), [geo-seo-claude](https://github.com/zubair-trabzada/geo-seo-claude) and [ayrank-skills](https://github.com/ay-automate/ayrank-skills), copied with attribution in [`NOTICE`](plugins/osho-geo/NOTICE). Every skill and script is listed in [docs/skills.md](docs/skills.md).
+
+Say *"audit GEO"* with one or more URLs, or a site: the skill samples its sitemap by page type (home, services, articles, about, contact, other), shows the time for the sample and for the whole site, and lets you choose. If the audit is interrupted, say it again the same day to resume where it stopped.
+
+| | What | How |
+|---|---|---|
+| **Measured** | Tags and headings, JSON-LD, robots meta, text before the first H2, FAQPage and tables, AI bots in robots.txt, llms.txt, Wikidata | Standard-library Python scripts |
+| **Judged** | The 80 CORE-EEAT criteria of each home, service, article or other page, each with a quote from the page as evidence; domain authority findings | One `geo-page-auditor` agent (Opus) per page; `score.py` computes the score |
+| **Citation test** | Is an audited page, or the domain, among the sources for 10 to 20 customer questions (no brand name, no URL), checked by you first | Two engines, one pass each: Claude's web search (from the US) and ChatGPT |
+| **Behind ChatGPT's answers** | The pages ChatGPT reads, the ones it keeps, the pages of the site it reads and never cites, and with a signed-in profile (**untested**) the searches it runs | `chatgpt.py` drives a visible Chrome with Playwright (`uv run`), signed out by default. OpenAI's terms forbid extracting output by program: with `--signed-in`, the account is at risk |
+| **Not measured** | Citations in Gemini or Perplexity (they need their APIs); backlinks and traffic without a connector; pages rendered by JavaScript | A page with no text in its served HTML is flagged, not scored |
+
+The cover score is the mean of the page scores. A page score shows its coverage: criteria nothing could observe are left out and listed as not measured, and a page with too few observed criteria gets no score. About and contact pages are not scored; they serve as evidence for the trust criteria. Passage citability and domain authority are shown apart and never enter the score. With an Ahrefs or Semrush MCP connector, domain authority is scored on aaron's CITE grid; that part is **untested** so far with a real account. Without one, authority gets findings, no score.
+
+Each audit writes to `osho-geo/audit-<domain>-<date>/` in the current folder:
+
+```
+rapport.html      French client report with a PDF download button, published as a private artifact when the session can
+rapport.pdf       the same, printed by headless Chrome (without Chrome: print rapport.html from the browser)
+report.json       everything the report shows, assembled by assemble.py from the files below and editorial.json
+editorial.json    the parts Claude writes: summary, action plan, citation test questions and sources, limits
+chatgpt.json      pages ChatGPT read and cited per question (chatgpt.py)
+domain.json       AI bots in robots.txt, llms.txt, Wikidata (collect.py domain)
+pages/<slug>/     page.html, page.json (script facts, collect.py pages), run.json (80 criteria), findings.json, score.json
+```
+
+Audited URLs go nowhere but the audited site, except the brand name to Wikidata, the domain to a connector you chose, the questions (never the URLs) to ChatGPT unless you decline, and the report to your private artifact. The folder holds a client's pages and findings: keep it out of public repos.
 
 ## Repository layout
 
