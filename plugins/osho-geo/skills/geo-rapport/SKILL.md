@@ -21,7 +21,7 @@ Avec l'outil Write : les seules parties rédigées par Claude.
 
 - pas de `$A/claude.json` : `citation_test` (sauf si `$A/limites.txt` dit « Test de citation non mesuré » : il est alors vide) ;
 - pas de `$A/authority/authority.json` : `authority` ;
-- pas de `$A/limites.txt` : `limits`.
+- pas de `$A/limites.txt` : `limits`, sauf les lignes que les fichiers contredisent maintenant (moteur relevé depuis, page notée depuis, test refait), qui sont retirées ; puis ajouter celles du tableau qui manquent.
 
 | Clé | Contenu |
 |---|---|

@@ -24,9 +24,9 @@ description: Runs the GEO citation test into an osho-geo audit folder - asks 10 
 
 1. `$A` = le dossier du jour.
    - Il n'existe pas : le copier de l'ancien, sans `mkdir` avant : `cp -R "<ancien dossier>" "$A"`. L'ancien reste intact.
-   - Il existe déjà (test relancé le même jour) : pas de `cp`, qui mettrait une copie à l'intérieur. Demander d'abord : « Les réponses relevées aujourd'hui seront remplacées. On y va ? »
+   - Il existe déjà (test relancé le même jour) : pas de `cp`, qui mettrait une copie à l'intérieur. Demander d'abord : « Les réponses relevées aujourd'hui seront remplacées. On y va ? » (sans demander, si l'utilisateur a dit de tout faire sans l'interroger)
 2. `rm -rf "$A/moteurs" "$A/chatgpt.json" "$A/claude.json" "$A/report.json" "$A/rapport.html" "$A/rapport.pdf"`.
-3. Dans `$A/limites.txt` (`references/regles.md`, « Limites ») : retirer les lignes de l'ancien test de citation et de ses moteurs, et mettre la ligne « Pages notées un autre jour » de `references/limites.md` si c'est le cas.
+3. Dans `$A/limites.txt` (`references/regles.md`, « Limites ») : retirer les lignes de l'ancien test de citation et de ses moteurs, et mettre la ligne « Pages notées un autre jour » de `references/limites.md` si c'est le cas. Dans `$A/editorial.json` (s'il existe), vider `citation_test` (`{"engine": "", "questions": []}`) : un ancien audit y garde les anciennes réponses de Claude.
 
 **Questions et accord**, dans tous les cas :
 
