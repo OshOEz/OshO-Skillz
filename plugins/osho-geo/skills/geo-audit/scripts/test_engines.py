@@ -130,9 +130,13 @@ def test_google_without_overview_is_a_fact():
 
 def test_google_unreadable_is_not_absent():
     """Stuck on the consent page, or an overview whose sources cannot be read: a failure, not a fact."""
-    for overview, kw in ((None, {"where": "https://consent.google.com/m?x"}), ("<b>nouveau format</b>", {})):
-        (where, found, _), _ = asked(overview, "google-apercu", **kw)
-        assert where is None and "absent" not in found, (kw, where, found)
+    (where, found, _), _ = asked("<b>nouveau format</b>", "google-apercu")
+    assert where is None and "absent" not in found, (where, found)
+    try:
+        asked(None, "google-apercu", where="https://consent.google.com/m?x")
+        raise AssertionError("must stop")
+    except chatgpt.Stop:
+        pass
 
 
 def test_google_late_check():
@@ -225,7 +229,7 @@ def test_redirection_never_carries_the_key():
     assert engines.NoRedirect().redirect_request(None, None, 302, "", {}, "https://ailleurs.example/") is None
 
 
-def ran(engines_asked, names, read, window_fails=False):
+def ran(engines_asked, names, read, window_fails=False, before=None, resume=False):
     """Runs engines.ask with fake sites and APIs; returns (errors, {file: content}, tabs opened)."""
     tabs, answer = [], ("v", {"queries": [], "read": [{"url": A, "title": ""}], "cited": []}, [])
 
@@ -244,7 +248,9 @@ def ran(engines_asked, names, read, window_fails=False):
     engines.api_site = lambda engine, key: SimpleNamespace(name=engines.APIS[engine][1], ask=fake_ask, retry=None)
     try:
         with tempfile.TemporaryDirectory() as tmp, test_chatgpt.Clock() as clock:
-            errors = engines.ask(["q"], Path(tmp), engines_asked, names=lambda: names, read=read, window=window)
+            for name, content in (before or {}).items():
+                Path(tmp, name).write_text(json.dumps(content), encoding="utf-8")
+            errors = engines.ask(["q"], Path(tmp), engines_asked, resume, names=lambda: names, read=read, window=window)
             files = {f.relative_to(tmp).as_posix(): json.loads(f.read_text(encoding="utf-8")) for f in Path(tmp).rglob("*.json")}
     finally:
         engines.SITES, engines.api_site = sites, apis
@@ -259,7 +265,7 @@ def test_each_engine_its_way():
         "chatgpt.json": ("ChatGPT", "sans compte"), "moteurs/google-apercu.json": ("Google, Aperçu IA", "sans compte"),
         "moteurs/google-ia.json": ("Google, Mode IA", "sans compte"), "moteurs/perplexity.json": ("Perplexity (API)", "API"),
         "moteurs/gemini.json": ("Gemini (API)", "API"), "moteurs/mistral.json": ("Mistral (API)", "API")}, files
-    assert len(tabs) == 2 and "keys.py set mistral" in errors["mistral"], (len(tabs), errors)
+    assert len(tabs) == 2 and errors["mistral"] == "clé API absente", (len(tabs), errors)
     assert [e for e, error in errors.items() if error] == ["mistral"], errors
 
 
@@ -271,17 +277,26 @@ def test_refused_keychain_stops_only_the_apis():
     assert files["moteurs/gemini.json"]["questions"] == [], files
 
 
+def test_resume_never_marks_what_it_keeps():
+    """Read in the browser, then a key is stored: the answers stay as they are, and the run says so."""
+    old = {"engine": "ChatGPT", "mode": "sans compte", "error": None, "questions": [{"question": "q", "found_at": "u"}]}
+    errors, files, _ = ran(["chatgpt"], ["openai"], lambda: {"openai": "k"}, before={"chatgpt.json": old}, resume=True)
+    assert files["chatgpt.json"] == old and "laissé tel quel" in errors["chatgpt"], (files, errors)
+    errors, files, _ = ran(["chatgpt"], ["openai"], lambda: {"openai": "k"}, before={"chatgpt.json": old})
+    assert files["chatgpt.json"]["mode"] == "API" and errors["chatgpt"] is None, files
+
+
 def test_no_chrome_is_written_down():
     errors, files, _ = ran(["chatgpt", "gemini"], ["gemini"], lambda: {"gemini": "b"}, window_fails=True)
-    assert errors == {"chatgpt": "Chrome introuvable", "gemini": None}, errors
-    assert files["chatgpt.json"]["error"] == "Chrome introuvable", files
+    assert errors == {"chatgpt": chatgpt.NO_CHROME, "gemini": None}, errors
+    assert files["chatgpt.json"]["error"] == chatgpt.NO_CHROME, files
 
 
 if __name__ == "__main__":
     failed = 0
     for name, test in [(k, v) for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]:
         try:
-            with contextlib.redirect_stdout(io.StringIO()):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 test()
         except Exception as exc:
             failed += 1

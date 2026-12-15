@@ -185,7 +185,10 @@ def ask_google(page, question, signed_in, site, desk):
     for _ in range(7):
         yield from chatgpt.person(page, site, desk, lambda: not checked(), checked)  # it may come late
         yield 3
-        chatgpt.refuse_cookies(page)
+        if chatgpt.refuse_cookies(page, beside_terms=True):  # Google's own banner
+            yield 2
+        consent = lambda: urlsplit(page.url).hostname == "consent.google.com"  # noqa: E731
+        yield from chatgpt.person(page, site, desk, lambda: not consent(), consent)
         address = urlsplit(page.url)
         if checked() or (address.hostname, address.path) != ("www.google.com", "/search"):
             continue
@@ -320,6 +323,10 @@ def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, 
     ways = {engine: how(engine, stored) for engine in engines}
     paths = {e: out / "chatgpt.json" if e == "chatgpt" else out / "moteurs" / (e + ".json") for e in engines}
     (out / "moteurs").mkdir(parents=True, exist_ok=True)
+    errors = {}
+    if not resume:  # an earlier run must not pass for this one, even if this one is killed
+        for path in paths.values():
+            path.unlink(missing_ok=True)
     secret, refused = {}, None
     if "clé" in ways.values():
         try:
@@ -332,14 +339,13 @@ def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, 
             sites.append(engine)
             continue
         provider, name = APIS[engine][:2]
-        failed = None if provider in secret else refused if provider in stored and refused else (
-            "clé API nécessaire : keys.py set %s, dans un Terminal" % provider)
+        failed = None if provider in secret else refused if provider in stored and refused else "clé API absente"
         apis.append(chatgpt.collect(None, questions, paths[engine], api_site(engine, secret.get(provider, "")), desk,
-                                    resume=resume, mode="API", failed=failed))
+                                    resume=resume, mode="API", failed=failed, errors=errors))
     chatgpt.drive(apis)
 
     def task(engine, page=None, failed=None):
-        return chatgpt.collect(page, questions, paths[engine], SITES[engine], desk, resume=resume, failed=failed)
+        return chatgpt.collect(page, questions, paths[engine], SITES[engine], desk, resume=resume, failed=failed, errors=errors)
 
     def in_turn(page, same):
         for engine in same:
@@ -357,8 +363,9 @@ def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, 
         except Exception as exc:  # Chrome or Playwright missing
             if started:
                 raise
-            chatgpt.drive([task(e, failed=str(exc).splitlines()[0][:300]) for e in sites])
-    return {e: json.loads(paths[e].read_text(encoding="utf-8"))["error"] for e in engines}
+            print(str(exc).splitlines()[0][:300], file=sys.stderr)
+            chatgpt.drive([task(e, failed=chatgpt.NO_CHROME) for e in sites])
+    return {e: errors.get(paths[e], "relevé non terminé") for e in engines}
 
 
 def main(argv=None):
@@ -388,6 +395,9 @@ def main(argv=None):
     if not questions:
         p.error("no question in %s" % args.questions)
     errors = ask(questions, Path(args.out), engines, args.resume, not args.no_keys)
+    for engine in engines:
+        if errors[engine] == "clé API absente":
+            print("%s : enregistrer sa clé dans un Terminal, par keys.py set %s" % (engine, APIS[engine][0]), file=sys.stderr)
     return 1 if any(errors.values()) else 0
 
 

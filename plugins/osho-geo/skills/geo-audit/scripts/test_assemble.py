@@ -147,12 +147,17 @@ def test_engines_merged_in_order():
             {"question": "q3", "cited": [google("Autre page - Exemple")]},
             {"question": "q4", "cited": [google("Isoler ses combles | Exemple", "https://autre.example/")]},
             {"question": "q7", "cited": [google("Nos services")]}, {"question": "q8", "cited": [google("***")]},
+            {"question": "q9", "cited": [google("Isoler ses combles - Atelier Exemple")]},
+            {"question": "q10", "cited": [google("Isoler ses combles - Foire aux questions")]},
+            {"question": "q11", "cited": [{"url": "https://www.exemple.fr/combles/?gad_source=1&utm_medium=x#prix"}]},
+            {"question": "q12", "cited": [{"url": "https://exemple.fr/combles?page=2"}]},
             {"question": "q5", "cited": [], "absent": True}, {"question": "q6", "cited": []}]})
         write(Path(tmp, "moteurs", "casse.json"), "{")
         report = assemble.build(tmp, EDITORIAL)
     assert [x["engine"] for x in report["engines"]] == ["Google, Aperçu IA", "Perplexity"], report["engines"]
     assert [q["cited_level"] for q in report["engines"][0]["questions"]] == [
-        "page auditée", "page auditée", "domaine", "non", "domaine", "domaine", "absent", None], report["engines"][0]
+        "page auditée", "page auditée", "domaine", "non", "domaine", "domaine",
+        "page auditée", "domaine", "page auditée", "domaine", "absent", None], report["engines"][0]
     assert report["engines"][0]["questions"][0]["cited"][0]["url"] == "https://exemple.fr/combles"
     assert any("casse.json" in x["message"] for x in report["domain_facts"]["errors"])
 

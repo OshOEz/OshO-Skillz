@@ -163,13 +163,14 @@ class FakePage:
 
     def locator(self, selector):
         shown = self.box if selector == chatgpt.BOX else lambda t: True
-        one = SimpleNamespace(is_visible=lambda: shown(self.age()), inner_text=lambda: self.text(self.age()))
+        one = SimpleNamespace(is_visible=lambda: shown(self.age()), inner_text=lambda: self.text(self.age()),
+                              click=lambda timeout: None)
         one.first = one
         return one
 
     def get_by_role(self, role, name):
-        shown = self.gate if name.search("continuer") or name.search("refuser") and self.about else lambda t: False
-        one = SimpleNamespace(is_visible=lambda: shown(self.age()), click=lambda: self.clicks.append(name.pattern),
+        shown = self.gate if any(name.search(x) for x in ("continuer", "refuser", "fermer")) else lambda t: False
+        one = SimpleNamespace(is_visible=lambda: shown(self.age()), click=lambda timeout=0: self.clicks.append(name.pattern),
                               evaluate=lambda script: self.about)
         one.first = one
         return one
@@ -262,21 +263,58 @@ def test_only_terms_hold_the_tab_and_only_cookies_are_refused():
         assert chatgpt.at_gate(page, site(gate=gate)) and not chatgpt.refuse_cookies(page) and page.clicks == []
         page.about = "Reprendre votre lecture ?"
         assert not chatgpt.at_gate(page, site(gate=gate)) and not chatgpt.refuse_cookies(page) and page.clicks == []
+        page.about = "Nos conditions d'utilisation et nos cookies"
+        assert not chatgpt.refuse_cookies(page) and page.clicks == []
         page.about = "Nous utilisons des cookies pour mesurer l'audience"
         assert chatgpt.refuse_cookies(page) and len(page.clicks) == 1
 
 
+def test_enter_never_presses_a_panel():
+    """A panel takes the focus while the question is typed, or shows "Fermer" beside its terms."""
+    pressed = []
+    with Clock() as clock:
+        page = FakePage(clock, gate=lambda t: True)
+        page.goto = lambda url, wait_until: None
+        page.on = page.remove_listener = lambda *a: None
+        page.keyboard = SimpleNamespace(insert_text=lambda text: None, press=pressed.append)
+        page.evaluate = lambda script: False
+        got = []
+
+        def task():
+            got.append((yield from chatgpt.ask(page, "q", False, site(), chatgpt.Desk())))
+        silent(lambda: chatgpt.drive([task()], [page]))
+    assert pressed == [] and page.clicks == [] and got[0][0] is None, (pressed, page.clicks, got)
+
+
+def test_answer_already_there_survives_the_wall():
+    with Clock() as clock:
+        page = FakePage(clock, lambda t: "Réponse. Connectez-vous pour continuer")
+        chatgpt.drive([chatgpt.wait_answer(page, lambda: "v", site(), chatgpt.Desk())], [page])
+    assert not page.fronts and page.age() < 20, (page.fronts, page.age())
+
+
+def test_closed_tab_is_said_in_french():
+    def ask(page, question, signed_in, site, desk):
+        yield 0
+        page.closed = True
+        raise RuntimeError("Target page, context or browser has been closed")
+    with Clock() as clock, tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+        out, errors = Path(tmp, "c.json"), {}
+        chatgpt.drive([chatgpt.collect(FakePage(clock), ["q"], out, site(ask=ask), chatgpt.Desk(), errors=errors)])
+        saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["error"] == errors[out] == "onglet fermé", saved
+
+
 def test_resume_in_another_mode_keeps_the_answers():
     old = {"engine": "X", "mode": "sans compte", "error": "onglet fermé", "questions": [{"question": "q1", "found_at": "u"}]}
-    asked = []
+    asked, errors = [], {}
     with Clock(), tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp, "c.json")
         out.write_text(json.dumps(old), encoding="utf-8")
         chatgpt.drive([chatgpt.collect(None, ["q1", "q2"], out, site(ask=answering(asked, None)), chatgpt.Desk(),
-                                       resume=True, mode="API")])
+                                       resume=True, mode="API", errors=errors)])
         saved = json.loads(out.read_text(encoding="utf-8"))
-    assert asked == [] and saved["questions"] == old["questions"] and saved["mode"] == "sans compte", saved
-    assert "sans --resume" in saved["error"], saved
+    assert asked == [] and saved == old and "sans --resume" in errors[out], (saved, errors)
 
 
 def test_slow_tab_does_not_hold_the_others():

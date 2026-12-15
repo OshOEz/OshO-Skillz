@@ -178,6 +178,9 @@ def outline(text):
     return list(lines.values())
 
 
+NO_CHROME = "Google Chrome ou Playwright indisponible"
+
+
 class Stop(Exception):
     """The run cannot go on; what was collected is kept."""
 
@@ -231,14 +234,21 @@ def at_gate(page, site):
     return visible(button) and bool(re.search(r"conditions|terms|confidentialit|privacy", around(button), re.I))
 
 
-def refuse_cookies(page):
-    """Clicks the refusal of a cookie banner, and only there: refusing something else is the user's choice."""
+TERMS = re.compile(r"conditions (d.utilisation|g.n.rales)|terms of|j.accepte|vous acceptez|you (accept|agree)|i agree", re.I)
+
+
+def refuse_cookies(page, beside_terms=False):
+    """Clicks the refusal of a cookie banner, and only there: what else a panel asks is the user's to answer.
+    `beside_terms`: for a banner known to mention its terms of use next to the cookies."""
     button = page.get_by_role("button", name=re.compile(
         r"refuser|reject|decline|uniquement n.cessaires|only necessary|nécessaires uniquement", re.I))
-    if visible(button) and re.search(r"cookie", around(button), re.I):
-        button.first.click()
-        return True
-    return False
+    if not visible(button):
+        return False
+    text = around(button)
+    if not re.search(r"cookie", text, re.I) or TERMS.search(text) and not beside_terms:
+        return False
+    button.first.click(timeout=5000)
+    return True
 
 
 def person(page, site, desk, ready, stuck):
@@ -246,7 +256,7 @@ def person(page, site, desk, ready, stuck):
     the site asks of a human; the script never does."""
     start, shown = time.time(), None
     try:
-        while not ready():
+        while page.is_closed() or not ready():
             if page.is_closed():
                 raise Stop("onglet fermé")
             if (stuck() or time.time() - start > 20) and desk.call(page, site):
@@ -273,8 +283,8 @@ def open_chat(page, site, desk):
     if refuse_cookies(page):
         yield 0.5
     close = page.get_by_role("button", name=re.compile(r"^(fermer|close)$", re.I))
-    if visible(close):  # the sign-in panel
-        close.first.click()
+    if visible(close) and not TERMS.search(around(close)):  # the sign-in panel
+        close.first.click(timeout=5000)
         yield 0.5
     yield from settled(page, site, desk)
 
@@ -285,7 +295,8 @@ def wait_answer(page, found, site, desk):
     yield 4
     start, last, still = time.time(), None, 0
     while time.time() - start < ANSWER_LIMIT:
-        if at_gate(page, site):  # some ask for their terms only after the first question
+        # Some ask for their terms, or to sign in, only after a question. An answer already there is kept.
+        if at_gate(page, site) and not found():
             yield from person(page, site, desk, lambda: not at_gate(page, site), lambda: True)
             start, still = time.time(), 0
         text = page.locator("body").inner_text()
@@ -311,6 +322,10 @@ def bodies(finished):
     return out
 
 
+IN_A_FIELD = """() => { const e = document.activeElement;
+  return !!e && (e.isContentEditable || e.matches('textarea, input, [role=textbox]')); }"""
+
+
 def ask(page, question, signed_in, site, desk):
     """Returns (address, search, bodies) for one question, in a new chat."""
     yield from open_chat(page, site, desk)
@@ -322,10 +337,13 @@ def ask(page, question, signed_in, site, desk):
 
     page.on("requestfinished", keep)
     try:
-        page.locator(BOX).first.click()
+        page.locator(BOX).first.click(timeout=5000)
         page.keyboard.insert_text(question)
         yield 0.5
-        page.locator(BOX).first.press("Enter")  # in the box, wherever the focus has gone meanwhile
+        if not page.evaluate(IN_A_FIELD):  # a panel has opened meanwhile: Enter would press its button
+            yield from settled(page, site, desk)
+            return None, {"queries": [], "read": [], "cited": []}, []
+        page.keyboard.press("Enter")
         yield from wait_answer(page, lambda: best(bodies(list(finished)), site.parse)[0], site, desk)
         seen = bodies(list(finished))
         if signed_in:  # the saved conversation, queries included, only comes on a reload
@@ -395,9 +413,10 @@ def drive(tasks, pages=()):
             del due[task]
 
 
-def collect(page, questions, out, site, desk, signed_in=False, resume=False, mode=None, failed=None):
+def collect(page, questions, out, site, desk, signed_in=False, resume=False, mode=None, failed=None, errors=None):
     """Asks every question to `site` in the tab `page` and writes `out` after each one. Never raises: the reason
-    of a stop goes into "error". `failed`: the reason why nothing can be asked at all."""
+    of a stop goes into "error", and into `errors[out]`. `failed`: why nothing can be asked at all."""
+    errors = {} if errors is None else errors
     result = {"engine": site.name, "mode": mode or ("connecté" if signed_in else "sans compte"),
               "observed_at": date.today().isoformat(), "asked": len(questions), "questions": [],
               "error": "relevé non terminé"}
@@ -407,12 +426,10 @@ def collect(page, questions, out, site, desk, signed_in=False, resume=False, mod
 
     kept = already_read(out, result["mode"]) if resume else {}
     other = next((m for m in ("sans compte", "connecté", "API") if resume and m != result["mode"] and already_read(out, m)), None)
-    if other:  # never erase answers the user asked to keep
-        old = json.loads(out.read_text(encoding="utf-8"))
-        result.update(old, error="déjà relevé en mode « %s » : relancer sans --resume pour tout reprendre en mode « %s »" % (
-            other, result["mode"]))
-        save()
-        print("%s : %s" % (site.name, result["error"]), flush=True)
+    if other:  # never erase, nor mark, answers the user asked to keep
+        errors[out] = "déjà relevé en mode « %s », laissé tel quel : relancer sans --resume pour tout reprendre en mode « %s »" % (
+            other, result["mode"])
+        print("%s : %s" % (site.name, errors[out]), flush=True)
         return
     result["questions"] = [kept[q] for q in questions if q in kept]
     save()  # an earlier run must not pass for this one
@@ -421,9 +438,14 @@ def collect(page, questions, out, site, desk, signed_in=False, resume=False, mod
             raise Stop(failed)
         yield from ask_all(page, questions, signed_in, result, save, out, kept, site, desk)
         result["error"] = None
-    except Exception as exc:
-        result["error"] = (str(exc).splitlines() or [type(exc).__name__])[0][:300]
+    except Stop as exc:
+        result["error"] = str(exc)[:300]
+    except Exception as exc:  # this text reaches the client's report
+        closed = page is not None and page.is_closed()
+        result["error"] = "onglet fermé" if closed else "page modifiée ou trop lente (%s)" % type(exc).__name__
+        print("%s : %s" % (site.name, (str(exc).splitlines() or [""])[0][:300]), file=sys.stderr, flush=True)
     save()
+    errors[out] = result["error"]
     print("%s : %s" % (site.name, result["error"] or "complet"), flush=True)
 
 
@@ -456,16 +478,17 @@ def ask_all(page, questions, signed_in, result, save, out, kept, site, desk):
 
 def run(questions, out, signed_in, resume=False):
     """ChatGPT alone, in its own window. Returns the reason of a stop, or None."""
-    started = False
+    started, errors = False, {}
     try:
         with window(signed_in) as tab:
             page, started = tab(), True
-            drive([collect(page, questions, out, CHATGPT, Desk(), signed_in, resume)], [page])
+            drive([collect(page, questions, out, CHATGPT, Desk(), signed_in, resume, errors=errors)], [page])
     except Exception as exc:
         if started:
             raise
-        drive([collect(None, questions, out, CHATGPT, Desk(), signed_in, resume, failed=str(exc).splitlines()[0][:300])])
-    return json.loads(out.read_text(encoding="utf-8"))["error"]
+        print(str(exc).splitlines()[0][:300], file=sys.stderr)
+        drive([collect(None, questions, out, CHATGPT, Desk(), signed_in, resume, failed=NO_CHROME, errors=errors)])
+    return errors[out]
 
 
 def login():

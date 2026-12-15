@@ -52,8 +52,14 @@ def page(folder):
             "score": score, "facts": facts, "findings": findings}
 
 
+TRACKERS = re.compile(r"^(utm_|gad_|gclid|gbraid|wbraid|fbclid|msclkid|mc_[ce]id)", re.I)
+
+
 def _bare(url):
-    return urldefrag(url)[0].rstrip("/")
+    """Same page, same text: without scheme, www, fragment, tracking parameters nor final slash."""
+    address, _, query = re.sub(r"^https?://(www\.)?", "", urldefrag(url)[0], flags=re.I).partition("?")
+    kept = "&".join(x for x in query.split("&") if x and not TRACKERS.match(x))
+    return address.rstrip("/") + ("?" + kept if kept else "")
 
 
 def _host(url):
@@ -98,14 +104,26 @@ def _titles(facts):
     return [onpage.get("title")] + list((onpage.get("headings") or {}).get("h1") or [])
 
 
+def _forms(title, host):
+    """A title, and the same without the site's name that pages or Google add at its end."""
+    parts = re.split(r"\s+[-–—|·]\s+", str(title or ""))
+    brand = host.split(".")[-2] if host.count(".") else host
+    forms = {_words(title)}
+    if len(parts) > 1 and brand in _words(parts[-1]).split():
+        forms.add(_words(" ".join(parts[:-1])))
+    return forms - {""}
+
+
 def _located(sources, titles):
     """Google gives a source's site and title, not its address: an audited page is recognised by both."""
     out = []
     for p in sources:
         if p.get("exact") is False:
             words, cut = _words(p.get("title")), str(p.get("title") or "").rstrip().endswith(("...", "…"))
-            same = {url for host, title, url in titles if words and host == _host(str(p.get("url"))) and (
-                words == title or cut and len(words) > 15 and title.startswith(words))}
+            site = _host(str(p.get("url")))
+            forms = _forms(p.get("title"), site)
+            same = {url for host, title, url in titles if host == site and (
+                title in forms or cut and len(words) > 15 and title.startswith(words))}
             if len(same) == 1:  # two audited pages with the same title: no telling which
                 p = dict(p, url=same.pop(), exact=True)
         out.append(p)
@@ -131,7 +149,8 @@ def build(audit_dir, editorial):
     if test.get("questions"):
         report["citation_test"] = dict(test, questions=[dict(q, cited=level(q.get("sources")))
                                                         for q in _dicts(test["questions"])])
-    titles = [(_host(p["url"]), _words(title), p["url"]) for p in pages for title in _titles(p["facts"]) if _words(title)]
+    titles = [(_host(p["url"]), form, p["url"]) for p in pages for title in _titles(p["facts"])
+              for form in _forms(title, _host(p["url"]))]
 
     def answers(chat):
         questions = []
