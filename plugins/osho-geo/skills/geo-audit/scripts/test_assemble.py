@@ -93,6 +93,20 @@ def test_citation_from_claude_json():
     assert any("claude.json" in e["message"] for e in broken["domain_facts"]["errors"]), broken["domain_facts"]
 
 
+def test_citation_sources_not_a_list():
+    """Sources that are not a list were not read: never "non", never a crash; an empty list is a real "non"."""
+    with tempfile.TemporaryDirectory() as tmp:
+        audit(tmp)
+        write(Path(tmp, "claude.json"), [{"question": "text", "sources": "https://exemple.fr/blog"},
+                                         {"question": "number", "sources": 3}, {"question": "missing"},
+                                         {"question": "none found", "sources": []}])
+        out = assemble.build(tmp, EDITORIAL)
+    assert [(q["sources"], q["cited"]) for q in out["citation_test"]["questions"]] == [
+        ([], None), ([], None), ([], None), ([], "non")], out["citation_test"]
+    assert [e["step"] for e in out["domain_facts"]["errors"]].count("claude") == 3, out["domain_facts"]["errors"]
+    assert "Réponse non relevée : 3." in render.render(out, CSS)
+
+
 def test_citation_source_shapes():
     """A source given as {"url", "title"} counts; None or a number is skipped, never a crash."""
     sources = [None, 3, {"title": "sans url"}, {"url": "https://exemple.fr/x", "title": "Exemple"}]

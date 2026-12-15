@@ -149,8 +149,13 @@ def build(audit_dir, editorial):
         report["citation_test"] = {"engine": "Claude (recherche web)", "questions": claude}
     test = report.get("citation_test") or {}
     if test.get("questions"):
-        report["citation_test"] = dict(test, questions=[dict(q, cited=level(q.get("sources")))
-                                                        for q in _dicts(test["questions"])])
+        questions = []
+        for q in _dicts(test["questions"]):
+            listed = isinstance(q.get("sources"), list)
+            if not listed:  # the answer was not read, which is not "not cited"
+                domain_errors.append({"step": "claude", "message": "sources illisibles (liste attendue) : %s" % q.get("question")})
+            questions.append(dict(q, sources=q["sources"] if listed else [], cited=level(q["sources"]) if listed else None))
+        report["citation_test"] = dict(test, questions=questions)
     titles = [(_host(p["url"]),) + _forms(title, _host(p["url"])) + (p["url"],) for p in pages
               for title in _titles(p["facts"]) if _words(title)]
 

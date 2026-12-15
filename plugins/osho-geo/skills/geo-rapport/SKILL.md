@@ -11,21 +11,27 @@ description: Builds or rebuilds the French client report of an osho-geo GEO audi
 - **Écrit** : `$A/editorial.json`, `$A/report.json`, `$A/rapport.html`, `$A/rapport.pdf`.
 - **Fini quand** : `rapport.html` est écrit d'après le dernier `report.json` (et publié, si la session le permet).
 
-**Avant de commencer** : `engines.py` ne tourne plus (un fichier de moteur qui dit « relevé non terminé » pendant qu'il tourne : attendre), et aucun agent de page n'est en cours. **Reprise** : tout se refait, c'est rapide ; `editorial.json` existant sert de base s'il est toujours juste.
+**Avant de commencer** : `engines.py` ne tourne plus (critère : « Fini quand » de `osho-geo:geo-moteurs`, `$G/../geo-moteurs/SKILL.md` ; « relevé non terminé » dans un fichier ne suffit pas à attendre), et aucun agent de page n'est en cours. **Reprise** : tout se refait, c'est rapide ; les textes d'un `editorial.json` existant servent de base s'ils sont toujours justes.
 
 ## 1. Écrire `$A/editorial.json`
 
 Avec l'outil Write : les seules parties rédigées par Claude.
 
+**Si `editorial.json` existe déjà, le lire avant d'écrire.** Dans un dossier d'avant la version 0.5.0, il porte le seul exemplaire des réponses de Claude, des constats d'autorité et des limites. Pour chaque fichier absent, recopier sa clé sans rien y changer, au lieu de suivre le tableau :
+
+- pas de `$A/claude.json` : `citation_test` (sauf si `$A/limites.txt` dit « Test de citation non mesuré » : il est alors vide) ;
+- pas de `$A/authority/authority.json` : `authority` ;
+- pas de `$A/limites.txt` : `limits`.
+
 | Clé | Contenu |
 |---|---|
 | `brand`, `domain`, `date` | le contenu de `$A/brand.txt`, `D` (`references/regles.md`), la date du jour (AAAA-MM-JJ) |
 | `summary` | 2 ou 3 paragraphes en français séparés par une ligne vide : l'état du site, les 3 constats les plus graves, ce qui marche ; aucun chiffre d'étude ni gain promis |
-| `authority` | le contenu de `$A/authority/authority.json` tel quel ; absent : `{"connector": null, "score": null, "findings": []}` |
-| `citation_test` | seulement sans `$A/claude.json` : voir `references/test-citation.md` (« Sans outil de recherche web »). Avec `claude.json`, `assemble.py` le prend lui-même |
+| `authority` | le contenu de `$A/authority/authority.json` tel quel ; absent, et pas d'`editorial.json` : `{"connector": null, "score": null, "findings": []}` |
+| `citation_test` | seulement sans `$A/claude.json` ni `editorial.json` : voir `references/test-citation.md` (« Sans outil de recherche web »). Avec `claude.json`, `assemble.py` le prend lui-même |
 | `actions` | liste de 5 à 10 actions `{"priority", "title", "pages", "effort"}` (`priority` un nombre, `pages` une liste d'URL) : critiques d'abord, puis élevés ; un même correctif sur plusieurs pages = une action ; `effort` en unités concrètes (« 30 min », « 1 jour ») |
 | `chatgpt_notes` | liste de phrases, seulement si `$A/chatgpt.json` existe : voir `references/chatgpt.md` |
-| `limits` | les lignes de `$A/limites.txt`, puis celles de `references/limites.md` qui s'appliquent d'après les fichiers, et celles du test de citation et des moteurs qu'il y renvoie |
+| `limits` | les lignes de `$A/limites.txt`, puis celles de `references/limites.md` qui s'appliquent d'après les fichiers, et celles du test de citation et des moteurs auxquelles il renvoie ; chacune une seule fois |
 
 Les règles de `references/constats.md` valent aussi pour `summary` et `actions`.
 

@@ -36,6 +36,7 @@ Selon l'audit :
 - Note refusée par `score.py` (code 1) : « <url> : note non calculée, <message d'erreur en français> ».
 - Agent de page en échec deux fois : « <url> : page non jugée, le jugement n'a pas abouti. »
 - Note d'autorité impossible (connecteur, critère bloquant non observé) : « Autorité du domaine non notée : T03, T05 ou T09 n'ont pas pu être observés. »
+- Pages notées un autre jour que celui du rapport (dossier copié pour relancer les moteurs, page rejugée seule ; la date est `observed_at` dans leur `run.json`) : « Pages notées le <date>, avant la date de ce rapport. », ou « Pages notées entre le <date> et le <date>. » Une seule ligne, à remplacer quand des pages sont rejugées.
 - Sans validation (l'utilisateur a demandé de tout faire sans l'interroger) : « Test de citation : questions et moteurs retenus sans validation de l'utilisateur. »
 - Test de citation : les lignes de `references/test-citation.md`.
 - Autres moteurs : les lignes de `references/moteurs.md` et, pour ChatGPT, de `references/chatgpt.md`.

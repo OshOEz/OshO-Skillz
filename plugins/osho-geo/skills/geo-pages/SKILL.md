@@ -9,14 +9,23 @@ description: Scores web pages for GEO (how well AI answer engines understand and
 
 - **Lit** : `$A/urls.txt`, ou les URL données par l'utilisateur.
 - **Écrit** : `$A/urls.txt`, `$A/brand.txt`, `$A/domain.json`, `$A/pages/<slug>/` (`page.html`, `page.json`, `run.json`, `findings.json`, `score.json`), `$A/authority/`, des lignes de `$A/limites.txt`.
-- **Fini quand** : chaque page jugée a son `score.json`, ou une ligne dans `$A/limites.txt` qui dit pourquoi elle n'en a pas, et `$A/authority/authority.json` existe.
+- **Fini quand** : chaque page jugée a son `score.json`, ou une ligne dans `$A/limites.txt` qui dit pourquoi elle n'en a pas, et `$A/authority/authority.json` existe (pas nécessaire pour une page rejugée seule).
 
 ## 1. Dossier
 
 - Appelé avec un dossier d'audit (`osho-geo:geo-audit`) : `A` est ce dossier, la liste est `$A/urls.txt`.
-- Seul : avec des URL, `D`, `A`, `mkdir` et `$A/urls.txt` selon `references/regles.md`. Avec un site : suivre l'étape 1 de `osho-geo:geo-audit` (`$G/SKILL.md`) pour l'échantillon, puis de même. Connecteur : comme à cette même étape.
+- Seul, pour **rejuger** une page déjà auditée : suivre « Rejuger une page », plus bas, et rien d'autre de cette étape.
+- Seul, sinon : avec des URL, `D`, `A`, `mkdir` et `$A/urls.txt` selon `references/regles.md`. Avec un site : suivre l'étape 1 de `osho-geo:geo-audit` (`$G/SKILL.md`) pour l'échantillon, puis de même. Connecteur : comme à cette même étape.
 
-**Reprise** : si des pages sont déjà collectées, refaire la collecte (rapide, elle réécrit `page.json` et `page.html`), puis ne juger que les pages sans `run.json` et ne noter que celles sans `score.json`. Page que l'utilisateur demande de **rejuger** : supprimer d'abord ses `run.json`, `findings.json` et `score.json`, sinon elle serait sautée.
+**Reprise** : si des pages sont déjà collectées, refaire la collecte (rapide, elle réécrit `page.json` et `page.html`), puis ne juger que les pages sans `run.json` et ne noter que celles sans `score.json`.
+
+**Rejuger une page** (« rejuge cette page », avec son URL) :
+
+1. `A` = le dossier d'audit existant qui contient cette page : chercher l'URL avec l'outil Grep dans `osho-geo/audit-*/pages/*/page.json` (champ `url`). Plusieurs dossiers : demander lequel. Aucun : la page n'a jamais été auditée, la traiter comme une URL nouvelle. `P` = son dossier. Ne pas toucher à `urls.txt`, ni aux autres pages, ni à `domain.json`.
+2. La relire, seule : `python3 "$G/scripts/collect.py" page "<URL>" --out "$A/pages"`. L'URL tapée par l'utilisateur peut entrer dans la commande si elle est identique, au caractère près, au champ `url` (sinon le script créerait un second dossier) et sans espace, guillemet double, `$`, accent grave ni barre oblique inverse. Sinon, écrire la valeur du champ `url` dans `$A/rejuger.txt` avec l'outil Write, et : `python3 "$G/scripts/collect.py" pages "$A/rejuger.txt" --out "$A/pages"`.
+3. `page.json` a une erreur `fetch` ou `url` : le dire et s'arrêter, sans rien supprimer. Sinon : `rm -f "$P/run.json" "$P/findings.json" "$P/score.json"`, et retirer de `$A/limites.txt` les lignes de cette page.
+4. Étape 3 (Jugement) puis étape 5 (Note), pour cette page seulement. Si les autres pages ont été notées un autre jour : la ligne « Pages notées un autre jour » de `references/limites.md` dans `$A/limites.txt`.
+5. Répondre (ancienne et nouvelle note), et proposer `osho-geo:geo-rapport` : le rapport montre encore l'ancienne.
 
 ## 2. Collecte
 

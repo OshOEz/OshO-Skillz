@@ -163,7 +163,7 @@ footer { padding-block: 24px 40px; border-top: 1px solid var(--line); color: var
     return node;
   }
   const PILL = { 'à venir': 'wait', 'en cours': 'run', 'terminée': 'ok', 'interrompue': 'stop',
-    'à collecter': 'wait', 'en jugement': 'run', 'jugée': 'ok', 'non jugée': 'off',
+    'à collecter': 'wait', 'à juger': 'wait', 'en jugement': 'run', 'jugée': 'ok', 'non jugée': 'off',
     'terminé': 'ok', 'interrompu': 'stop', 'arrêté': 'stop' };
   const SEV = { 'critique': 'critical', 'élevé': 'high', 'moyen': 'medium', 'faible': '' };
   const TYPES = { 'accueil': 'Accueil', 'service': 'Service', 'article': 'Article', 'a-propos': 'À propos', 'contact': 'Contact', 'autre': 'Autre' };
@@ -181,7 +181,7 @@ footer { padding-block: 24px 40px; border-top: 1px solid var(--line); color: var
     return m < 1 ? 'à l’instant' : 'depuis ' + m + ' min';
   }
 
-  let last = '', data = null, skew = 0, misses = 0, timer = null;
+  let last = '', data = null, skew = 0, misses = 0;
 
   function render(s) {
     const site = s.site || 'Audit';
@@ -202,7 +202,7 @@ footer { padding-block: 24px 40px; border-top: 1px solid var(--line); color: var
     const collected = pages.filter((p) => p.state !== 'à collecter').length;
     const engines = s.engines, ended = engines.filter((e) => e.state !== 'en cours').length;
     const asked = engines.reduce((n, e) => n + e.asked, 0), total = engines.reduce((n, e) => n + e.total, 0);
-    const pageNote = pages.length ? judged + ' jugées sur ' + pages.length + (collected < pages.length ? ', ' + (pages.length - collected) + ' à collecter' : '') : 'liste des pages pas encore choisie';
+    const pageNote = pages.length ? plural(judged, 'jugée', 'jugées') + ' sur ' + pages.length + (collected < pages.length ? ', ' + (pages.length - collected) + ' à collecter' : '') : 'liste des pages pas encore choisie';
     const engineNote = engines.length ? plural(ended, 'moteur fini', 'moteurs finis') + ' sur ' + engines.length + ' · ' + asked + ' / ' + total + ' questions' : s.questions ? plural(s.questions, 'question prête', 'questions prêtes') : 'questions tirées des pages';
     const reportNote = s.report.html ? (s.report.pdf ? 'HTML et PDF prêts' : 'HTML prêt') : s.steps.rapport === 'en cours' ? 'rédaction et mise en page' : 'après les pages et les moteurs';
     const steps = [['Pages', s.steps.pages, pageNote, pages.length ? judged / pages.length : 0],
@@ -262,19 +262,21 @@ footer { padding-block: 24px 40px; border-top: 1px solid var(--line); color: var
       const response = await fetch('/etat.json', { cache: 'no-store' });
       if (!response.ok) throw new Error(response.status);
       const text = await response.text();
+      if (misses >= 3) {  // back after a cut: draw everything again, title included
+        $('down').replaceChildren();
+        last = '';
+      }
       misses = 0;
-      $('down').replaceChildren();
       data = JSON.parse(text);
       skew = data.now - Date.now() / 1000;
       if (text.replace(/"now": [\d.]+/, '') !== last) {
-        last = text.replace(/"now": [\d.]+/, '');
         render(data);
+        last = text.replace(/"now": [\d.]+/, '');
       }
       $('seen').textContent = 'Mis à jour à ' + new Date().toLocaleTimeString('fr-FR') + ' · dossier ' + data.folder;
       tick();
     } catch (error) {
-      if (++misses >= 3) {
-        clearInterval(timer);
+      if (++misses === 3) {  // keeps asking: the page recovers by itself if the server answers again
         document.title = 'Suivi arrêté · Suivi GEO';
         $('down').replaceChildren(el('b', null, 'Le tableau de bord ne répond plus. '),
           document.createTextNode('Il s’arrête seul après 15 minutes sans visite, ou avec la session. L’audit, lui, continue : relance le suivi avec python3 suivi.py et le dossier de l’audit, puis ouvre la nouvelle adresse.'));
@@ -282,7 +284,7 @@ footer { padding-block: 24px 40px; border-top: 1px solid var(--line); color: var
     }
   }
   poll();
-  timer = setInterval(poll, 2000);
+  setInterval(poll, 2000);
   setInterval(tick, 1000);
 }
 </script>

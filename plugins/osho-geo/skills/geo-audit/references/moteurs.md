@@ -20,8 +20,9 @@ Copilot et DeepSeek demandent un compte et ne sont pas pris en charge.
 ## Déroulé
 
 1. `python3 "$G/scripts/engines.py" list` : dit, pour chaque moteur, s'il passe par le navigateur ou par une clé (laquelle), ou s'il lui manque une clé. N'affiche jamais de clé.
-2. Dans le message qui fait valider les questions, proposer les moteurs par défaut, citer les autres, et prévenir : « Une fenêtre Chrome va s'ouvrir, avec un onglet par moteur. Au début, ceux qui ont besoin de toi passent devant, l'un après l'autre : contrôle humain de Google, conditions à accepter. C'est à toi de le faire, tu as 3 minutes à chaque fois. Ensuite ils travaillent seuls, tous en même temps ; si un contrôle revient, son onglet repasse devant et une notification s'affiche. Ne ferme pas la fenêtre. » Compter environ 1 minute par question, quel que soit le nombre de moteurs.
-   - Clé enregistrée : dire aussi combien de requêtes payantes partiront : questions × moteurs avec clé, et jusqu'à deux fois ce nombre, car une question sans source est reposée une fois. Attendre son accord.
+2. Avant chaque lancement, dans le message qui fait valider les questions (ou seul, si elles le sont déjà), proposer les moteurs par défaut, citer les autres, et prévenir : « Une fenêtre Chrome va s'ouvrir, avec un onglet par moteur. Au début, ceux qui ont besoin de toi passent devant, l'un après l'autre : contrôle humain de Google, conditions à accepter. C'est à toi de le faire, tu as 3 minutes à chaque fois. Ensuite ils travaillent seuls, tous en même temps ; si un contrôle revient, son onglet repasse devant et une notification s'affiche. Ne ferme pas la fenêtre. » Compter environ 1 minute par question, quel que soit le nombre de moteurs.
+   - Clé enregistrée : dire aussi combien de requêtes payantes partiront : questions à poser × moteurs passant par une clé, et jusqu'à deux fois ce nombre, car une question sans source est reposée une fois.
+   - Attendre son accord, avec ou sans clé.
 3. Lancer en arrière-plan, avec un délai maximal de 2 heures : `uv run "$G/scripts/engines.py" ask "$A/questions.txt" --out "$A" --engines chatgpt,google-apercu,google-ia`.
 4. Le script dit « <moteur> attend une action », et `$A/a-toi.json` existe tant que l'onglet attend (le tableau de bord l'affiche) : le répéter tout de suite à l'utilisateur. Ne jamais résoudre un contrôle, accepter des conditions ni se connecter à sa place, et ne pas relancer dans un nouveau profil pour échapper à la limite d'un site sans compte. Le script ne clique que sur le refus des cookies et sur le « Fermer » d'un panneau qui ne parle d'aucune condition.
 5. Code 1 : la dernière ligne de chaque moteur dit pourquoi il s'est arrêté. Avec l'accord de l'utilisateur, relancer une fois la même commande avec `--resume`, qui garde les réponses déjà lues. Ne pas relancer en boucle. Un moteur relevé dans un mode (navigateur, API, OpenRouter) ne se complète pas dans un autre : le script le dit et laisse les réponses telles quelles.
@@ -41,7 +42,7 @@ Une clé ne doit passer ni par Claude, ni par un fichier du projet, ni par une c
 
 ## Conditions d'utilisation
 
-OpenAI interdit d'extraire les réponses par programme ; Google interdit de contourner ses protections et encadre l'accès automatisé. Le script ne contourne rien, et aucun compte n'est exposé, mais le dire à l'utilisateur en validant les questions et le laisser s'en passer. Les API officielles n'ont pas ce problème.
+OpenAI interdit d'extraire les réponses par programme ; Google interdit de contourner ses protections et encadre l'accès automatisé. Le script ne contourne rien, et aucun compte n'est exposé, mais le dire à l'utilisateur avant chaque lancement et le laisser s'en passer. Les API officielles n'ont pas ce problème.
 
 ## Lecture
 
@@ -59,3 +60,4 @@ Comme pour ChatGPT (`references/chatgpt.md`, « Si le format change »), le lect
 - Avec Google : « Google : sources identifiées par leur titre et leur site, sans adresse exacte. »
 - Avec une API : « <moteur> interrogé par son API : la réponse peut différer de celle de l'application. »
 - Moteur arrêté en route : « <moteur> : <n> questions sur <total> relevées, <raison>. »
+- Fichier resté sur « relevé non terminé » alors qu'`engines.py` s'est arrêté : « <moteur> : relevé interrompu, <n> questions sur <total> relevées. »

@@ -4,7 +4,7 @@
 Usage:
   python3 suivi.py <audit-dir> [--no-open]   -> prints the address, opens it in the browser
 The progress is read from the audit's own files at each request, never from a file the model writes, so it
-cannot say more than what is done. A folder that does not exist yet is accepted. The server listens on
+cannot say more than what is done; a report older than these files is the one of an earlier run. A folder that does not exist yet is accepted. The server listens on
 127.0.0.1 only and stops by itself after 15 minutes without a request. Standard library only.
 """
 import argparse
@@ -24,7 +24,9 @@ from render import SEVERITIES, unjudged_reason  # noqa: E402
 
 PAGE = HERE.parent / "assets" / "suivi.html"
 IDLE = 15 * 60
-STALE = 10 * 60  # an engine file not written for this long, with nobody asked to act, was stopped
+STALE = 10 * 60  # no engine file written for this long, with nobody asked to act: the engines were stopped
+ALERT = 240  # the engines wait 180 s for the user: an older a-toi.json was left by a killed run
+NO_SEARCH = "aucun outil de recherche web"  # in limites.txt when Claude could not search (test-citation.md)
 RUNNING = "relevé non terminé"  # engines.py / chatgpt.py write it while they ask
 CITED = ("page auditée", "domaine", "sous-domaine")
 TYPES = {"html": "text/html; charset=utf-8", "json": "application/json; charset=utf-8", "pdf": "application/pdf"}
@@ -34,9 +36,26 @@ def _json(path, kind):
     """JSON of `path` if it is whole and of `kind`, else None: a file half written is read at the next turn."""
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return value if isinstance(value, kind) else None
+
+
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _dicts(value):
+    return [x for x in value if isinstance(x, dict)] if isinstance(value, list) else []
+
+
+def _text(value):
+    return value if isinstance(value, str) and value else None
+
+
+def _score(value):
+    """A score from 0 to 100, else None: JSON also lets NaN, infinity and true through."""
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100 else None
 
 
 def _lines(path):
@@ -50,7 +69,7 @@ def _mtime(path):
     try:
         return path.stat().st_mtime
     except OSError:
-        return None
+        return 0
 
 
 def _cited(levels):
@@ -62,26 +81,48 @@ def _cited(levels):
 def _page(folder, report):
     facts = _json(folder / "page.json", dict) or {}
     score = _json(folder / "score.json", dict)
-    findings = [f for f in _json(folder / "findings.json", list) or [] if isinstance(f, dict)]
-    counts = Counter(f.get("severity") for f in findings)
-    out = {"url": facts.get("url") or folder.name, "type": facts.get("page_type") or "autre", "note": None,
+    findings = [f for f in _dicts(_json(folder / "findings.json", list)) if f.get("severity") in SEVERITIES]
+    counts = Counter(f["severity"] for f in findings)
+    out = {"url": _text(facts.get("url")) or folder.name, "type": _text(facts.get("page_type")) or "autre", "note": None,
            "reason": None, "counts": {s: counts[s] for s in SEVERITIES}}
+    why = unjudged_reason({"page_type": out["type"], "facts": {"errors": _dicts(facts.get("errors")),
+                                                               "ssr": _dict(facts.get("ssr"))}})
+    judging = (folder / "run.json").exists()
     if score:
+        note = _score(score.get("score"))
         out["state"] = "jugée"
-        out["note"] = "Bloquant" if score.get("blocked") else None if score.get("score") is None else str(score["score"])
+        out["note"] = "Bloquant" if score.get("blocked") else None if note is None else str(note)
         out["reason"] = None if out["note"] else "trop de critères non mesurés pour noter"
-    elif (folder / "run.json").exists() or unjudged_reason({"page_type": out["type"], "facts": facts}) == "page non jugée":
-        out["state"] = "non jugée" if report else "en jugement"
+    elif judging or why == "page non jugée":
+        out["state"] = "non jugée" if report else "en jugement" if judging else "à juger"
     else:
-        out["state"], out["reason"] = "non jugée", unjudged_reason({"page_type": out["type"], "facts": facts})
+        out["state"], out["reason"] = "non jugée", why
     return out, findings
+
+
+def _alert(path, now):
+    alert = _json(path, dict) or {}
+    since = alert.get("since")
+    if isinstance(since, bool) or not isinstance(since, (int, float)) or not now - ALERT <= since <= now:
+        return None
+    return {"engine": _text(alert.get("engine")), "text": _text(alert.get("text")), "since": since}
 
 
 def state(audit, now=None):
     """Everything the page shows, deduced from the files of `audit`; never raises on a missing or broken file."""
     audit, now = Path(audit), now or time.time()
-    report = _json(audit / "report.json", dict)
-    alert = _json(audit / "a-toi.json", dict)
+    answers = [audit / "chatgpt.json"] + sorted((audit / "moteurs").glob("*.json"))
+    inputs = [audit / "claude.json"] + answers + [
+        f for name in ("page", "run", "findings", "score") for f in (audit / "pages").glob("*/%s.json" % name)]
+    newest = max(map(_mtime, inputs))
+
+    def fresh(name, than=newest):  # written after everything it is made from, so of this run
+        return _mtime(audit / name) >= max(than, 1)
+
+    report = _json(audit / "report.json", dict) if fresh("report.json") else None
+    made = max(newest, _mtime(audit / "report.json"))
+    html, pdf = fresh("rapport.html", made), fresh("rapport.pdf", made)
+    alert = _alert(audit / "a-toi.json", now)
     times = [t for t in map(_mtime, [audit / "urls.txt", audit / "brand.txt", audit / "questions.txt"]) if t]
 
     pages, recent = [], []
@@ -90,76 +131,78 @@ def state(audit, now=None):
         page, findings = _page(folder, report)
         pages.append(page)
         times.append(_mtime(folder / "page.json") or now)
-        when = _mtime(folder / "findings.json") or 0
+        when = _mtime(folder / "findings.json")
         recent += [(-when, SEVERITIES.index(f["severity"]), page["url"], f) for f in findings
-                   if f.get("severity") in SEVERITIES[:2]]
+                   if f["severity"] in SEVERITIES[:2]]
     seen = {p["url"] for p in pages}
     pages += [{"url": u, "type": None, "state": "à collecter", "note": None, "reason": None, "counts": {}}
               for u in _lines(audit / "urls.txt") if u not in seen]
 
     questions = _lines(audit / "questions.txt")
-    by_name = {e.get("engine"): e for e in (report or {}).get("engines") or [] if isinstance(e, dict)}
-    if isinstance((report or {}).get("chatgpt"), dict):
-        by_name[report["chatgpt"].get("engine")] = report["chatgpt"]
+    result = report or {}
+    by_name = {_text(e.get("engine")): e for e in _dicts(result.get("engines")) + [_dict(result.get("chatgpt"))]}
+    stopped = not alert and now - max(map(_mtime, answers)) > STALE
     engines = []
-    for path in [audit / "chatgpt.json"] + sorted((audit / "moteurs").glob("*.json")):
+    for path in answers:
         data = _json(path, dict)
         if data is None:
             continue
-        asked = [q for q in data.get("questions") or [] if isinstance(q, dict)]
+        asked, total = _dicts(data.get("questions")), data.get("asked")
         error = data.get("error")
         if error is None:
             run = "terminé"
         elif error != RUNNING:
             run = "arrêté"
-        elif report or (not alert and now - (_mtime(path) or now) > STALE):
-            run = "interrompu"
         else:
-            run = "en cours"
-        done = by_name.get(data.get("engine"))
-        cited = _cited([q.get("cited_level") for q in done.get("questions") or [] if isinstance(q, dict)]) if done else (None, None)
-        engines.append({"name": data.get("engine") or path.stem, "mode": data.get("mode"), "asked": len(asked),
-                        "total": data.get("asked") or len(asked), "read": sum(bool(q.get("found_at")) for q in asked),
-                        "state": run, "error": error if run == "arrêté" else None,
+            run = "interrompu" if report or stopped else "en cours"
+        done = by_name.get(_text(data.get("engine")))
+        cited = _cited([q.get("cited_level") for q in _dicts(done.get("questions"))]) if done else (None, None)
+        engines.append({"name": _text(data.get("engine")) or path.stem, "mode": _text(data.get("mode")), "asked": len(asked),
+                        "total": total if type(total) is int and len(asked) <= total < 1000 else len(asked),
+                        "read": sum(bool(q.get("found_at")) for q in asked),
+                        "state": run, "error": (_text(error) or "raison inconnue") if run == "arrêté" else None,
                         "cited": cited[0], "judged": cited[1]})
+    files = len(engines)
     claude = _json(audit / "claude.json", list)
+    searched = bool(claude) and len(claude) >= len(questions)
     if claude is not None:
         total = max(len(questions), len(claude))
-        test = ((report or {}).get("citation_test") or {}).get("questions") if report else None
-        cited = _cited([q.get("cited") for q in test if isinstance(q, dict)]) if test else (None, None)
+        test = _dicts(_dict(result.get("citation_test")).get("questions"))
+        cited = _cited([q.get("cited") for q in test]) if test else (None, None)
         engines.append({"name": "Claude (recherche web)", "mode": "recherche web", "asked": len(claude),
                         "total": total, "read": len(claude), "error": None, "cited": cited[0], "judged": cited[1],
-                        "state": "terminé" if len(claude) >= total else "interrompu" if report else "en cours"})
+                        "state": "terminé" if searched else "interrompu" if report else "en cours"})
+    # Without a report, nothing says which engines were planned: at least one, and Claude unless it has no search tool.
+    complete = report or files and (searched or any(NO_SEARCH in x for x in _lines(audit / "limites.txt")))
 
-    pending = [p for p in pages if p["state"] in ("à collecter", "en jugement")]
+    pending = [p for p in pages if p["state"] in ("à collecter", "à juger", "en jugement")]
     runs = {e["state"] for e in engines}
     steps = {
         "pages": "à venir" if not pages else "en cours" if pending and not report
         else "interrompue" if any(p["state"] == "à collecter" for p in pages) else "terminée",
         "moteurs": ("en cours" if questions and not report else "à venir") if not engines
-        else "en cours" if "en cours" in runs or alert else "interrompue" if runs & {"interrompu", "arrêté"}
-        else "terminée",
-        "rapport": "terminée" if (audit / "rapport.html").exists()
-        else "en cours" if report or (audit / "editorial.json").exists() else "à venir",
+        else "en cours" if "en cours" in runs or alert else "interrompue" if "interrompu" in runs
+        else "en cours" if not complete else "interrompue" if "arrêté" in runs else "terminée",
+        "rapport": "terminée" if html else "en cours" if report or fresh("editorial.json") else "à venir",
     }
-    order = {"en jugement": 0, "jugée": 1, "non jugée": 2, "à collecter": 3}
+    order = {"en jugement": 0, "à juger": 1, "jugée": 2, "non jugée": 3, "à collecter": 4}
     return {
-        "site": (_lines(audit / "brand.txt") or [""])[0] or (report or {}).get("domain") or audit.name,
+        "site": (_lines(audit / "brand.txt") or [""])[0] or _text(result.get("domain")) or audit.name,
         "folder": str(audit), "now": now, "started": min(times) if times else None,
-        "finished": _mtime(audit / "rapport.html"),
-        "alert": {k: alert.get(k) for k in ("engine", "text", "since")} if alert else None,
-        "steps": steps, "score": ((report or {}).get("global") or {}).get("score"),
+        "finished": _mtime(audit / "rapport.html") if html else None,
+        "alert": alert, "steps": steps, "score": _score(_dict(result.get("global")).get("score")),
         "pages": sorted(pages, key=lambda p: order[p["state"]]),
         "questions": len(questions), "engines": engines,
-        "findings": [{"page": url, "severity": f["severity"], "title": f.get("title")}
+        "findings": [{"page": url, "severity": f["severity"], "title": _text(f.get("title"))}
                      for _, _, url, f in sorted(recent, key=lambda x: (x[1], x[0]))[:6]],
-        "report": {"html": (audit / "rapport.html").exists(), "pdf": (audit / "rapport.pdf").exists()},
+        "report": {"html": html, "pdf": pdf},
     }
 
 
 def handler(audit, port, seen):
     hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
     files = {"/": PAGE, "/rapport.html": audit / "rapport.html", "/rapport.pdf": audit / "rapport.pdf"}
+    good = {}  # the last state that could be read
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -168,7 +211,13 @@ def handler(audit, port, seen):
                 return self.send_error(403)
             path = urlsplit(self.path).path
             if path == "/etat.json":
-                body, kind = json.dumps(state(audit), ensure_ascii=False).encode("utf-8"), "json"
+                try:
+                    good.update(state(audit))
+                except Exception as exc:  # a file nobody foresaw must not take the dashboard down
+                    print("état illisible : %r" % exc, file=sys.stderr, flush=True)
+                    if not good:
+                        return self.send_error(500)
+                body, kind = json.dumps(dict(good, now=time.time())).encode("utf-8"), "json"
             elif path in files and files[path].is_file():
                 body, kind = files[path].read_bytes(), files[path].suffix[1:] or "html"
             else:
