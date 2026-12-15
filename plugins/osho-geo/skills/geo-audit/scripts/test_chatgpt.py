@@ -181,6 +181,9 @@ def test_resume_asks_only_what_is_missing():
             out.write_text(json.dumps(old), encoding="utf-8")
             kept = chatgpt.already_read(out, "sans compte")
             assert chatgpt.already_read(out, "connecté") == {} == chatgpt.already_read(Path(tmp, "absent"), "connecté")
+            for broken in ("[1]", "{", '{"mode": "sans compte"}', '{"mode": "sans compte", "questions": ["x"]}'):
+                Path(tmp, "b.json").write_text(broken, encoding="utf-8")
+                assert chatgpt.already_read(Path(tmp, "b.json"), "sans compte") == {}, broken
             result = {"questions": []}
             chatgpt.ask_all(FakePage(lambda t: ""), ["q1", "q2", "q3"], False, result, lambda: None, out, kept)
     finally:

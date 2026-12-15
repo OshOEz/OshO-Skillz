@@ -300,6 +300,13 @@ def test_unread_answer_is_not_a_miss():
     assert "site cité par ChatGPT" not in render.render(r, CSS), "nothing read, no figure on the cover"
 
 
+def test_searches_without_a_page_read():
+    r = dict(report(), chatgpt=chatgpt())
+    r["chatgpt"]["questions"][1].update(queries=["aides 2026"], cited_level="non", read_level="non")
+    part = section(render.render(r, CSS), "Dans les coulisses de ChatGPT")
+    assert "laissée hors des totaux" not in part and "Recherches lancées (1)" in part, part
+
+
 def test_same_question_typed_differently():
     r = dict(report(), chatgpt=chatgpt())
     r["chatgpt"]["questions"][0]["question"] = "combien coûte l’isolation\u00a0des combles ?"

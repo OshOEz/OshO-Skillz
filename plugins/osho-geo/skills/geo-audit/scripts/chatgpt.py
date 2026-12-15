@@ -266,9 +266,9 @@ def already_read(out, mode):
     """{question: record} of the answers an interrupted run did read, in the same mode."""
     try:
         old = json.loads(out.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        return {q["question"]: q for q in old["questions"] if q.get("found_at")} if old["mode"] == mode else {}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # absent, or not one of our files
         return {}
-    return {q["question"]: q for q in old["questions"] if q.get("found_at")} if old.get("mode") == mode else {}
 
 
 def run(questions, out, signed_in, resume=False):

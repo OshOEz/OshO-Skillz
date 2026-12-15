@@ -541,7 +541,7 @@ def chatgpt(report):
                 "<li>%s<br>%s%s</li>" % (e(p.get("title")), link(p.get("url")),
                                          " <strong>citée</strong>" if p.get("url") in kept else "")
                 for p in sorted(q["read"], key=lambda p: p.get("url") not in kept)))
-        else:
+        elif level is None:
             blocks += "<p>Aucune recherche web relevée : question laissée hors des totaux.</p>"
         out += '<article class="question"><h4>%s</h4><div><span class="cited %s">%s</span></div>%s</article>' % (
             e(q.get("question")), kind, e(label), blocks)

@@ -20,7 +20,7 @@ Les conditions d'OpenAI interdisent d'extraire les réponses par programme : l'u
 
 ## Si le format change
 
-Le script ne dépend d'aucune adresse : il lit toutes les réponses et garde celle qui contient la recherche (`found_at` dit où). Quand il n'en reconnaît aucune, il écrit `$A/chatgpt-inconnu.txt` : pour chaque réponse, les chemins de clés qui mènent à une adresse web. Rien d'autre n'est gardé, car les réponses portent des jetons et des données de compte.
+Le script ne dépend d'aucune adresse : il lit toutes les réponses et garde celle qui contient la recherche (`found_at` dit où). Quand il n'en reconnaît aucune, il écrit `$A/chatgpt-inconnu.txt` : pour chaque réponse, les chemins de clés qui mènent à une adresse web, avec une adresse par chemin. Rien d'autre n'est gardé, car les réponses portent des jetons et des données de compte.
 
 1. Si ChatGPT a bien affiché des sources dans la fenêtre, y trouver le chemin qui mène aux pages (`….<clé>[].url`).
 2. Ajouter cette clé à `READ_KEYS`, `CITED_KEYS` ou `QUERY_KEYS` en haut de `chatgpt.py`, avec un cas dans `test_chatgpt.py`, et relancer sur une seule question, avec un autre `--out`.
