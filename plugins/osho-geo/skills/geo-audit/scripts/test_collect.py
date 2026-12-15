@@ -230,6 +230,27 @@ def test_cli_domain_brand_file():
     assert ("kg.py", ("search", "Atelier $(touch x) Exemple", "--lang", "fr")) in seen, seen
 
 
+def test_domain_other_hosts():
+    """Each other host of the audited URLs gets its own robots.txt and llms.txt; hostile lines are ignored."""
+    asked = []
+
+    def run(script, *args):
+        asked.append((script,) + args)
+        return {"status": 200, "ai_bots": [{"bot": "GPTBot", "owner_note": "n", "allowed": "pro" not in args[0]}]}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        urls = Path(tmp, "urls.txt")
+        urls.write_text("https://exemple.fr/a\nhttps://www.exemple.fr/b\nhttps://pro.exemple.fr/x\n"
+                        "https://pro.exemple.fr/y\nhttps://mal.exemple.fr/;rm\nfile:///etc/passwd\n", encoding="utf-8")
+        collect.main(["domain", "https://exemple.fr/", "--brand", "Exemple", "--urls-file", str(urls), "--out", tmp],
+                     get=fake_get(status=404, body=b""), run=run)
+        domain = json.loads(Path(tmp, "domain.json").read_text(encoding="utf-8"))
+    assert [h["domain"] for h in domain["other_hosts"]] == ["pro.exemple.fr"], domain
+    assert domain["other_hosts"][0]["robots"]["bots"][0]["allowed"] is False, domain
+    assert domain["robots"]["bots"][0]["allowed"] is True and domain["errors"] == [], domain
+    assert [a[1] for a in asked if a[0] == "robots.py"] == ["https://exemple.fr", "https://pro.exemple.fr"], asked
+
+
 if __name__ == "__main__":
     tests = [v for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]
     failed = 0

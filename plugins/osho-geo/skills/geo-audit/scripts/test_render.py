@@ -92,7 +92,7 @@ def test_sections_in_order():
     assert out.startswith("<!DOCTYPE html>") and '<meta name="claude:search"' in out and "<title>" in out
     assert out.index('id="cover-section"') < out.index('id="content"'), "cover first"
     want = ["Synthèse", "Plan d'action", "Pages auditées", PAGE, "Page : exemple.fr", "Page : exemple.fr/contact",
-            "Test de citation", "Accès des robots IA", "Autorité du domaine", "Méthode et limites"]
+            "Êtes-vous cité ?", "Accès des robots IA", "Autorité du domaine", "Méthode et limites"]
     assert h2s(out) == want, h2s(out)
     targets = re.findall(r'<a href="#([^"]+)"', out[out.index("<nav"):out.index("</nav>")])
     assert len(targets) == len(want) and all('<section id="%s"' % x in out for x in targets), targets
@@ -239,10 +239,25 @@ def test_iframe_hosts_in_facts():
 
 
 def test_citation_page_or_domain():
-    cit = section(render.render(report(), CSS), "Test de citation")
-    assert "Pages auditées citées : 1 sur 3 questions ; site cité (page auditée, domaine ou sous-domaine) : 2" in cit, cit
+    cit = section(render.render(report(), CSS), "Êtes-vous cité ?")
+    assert "Claude (recherche web)" in cit and "<strong>2 sur 3</strong>" in cit, cit
+    assert "une page auditée dans 1" in cit, cit
     cells = re.findall(r'<span class="cited[^"]*">([^<]*)</span>', cit)
     assert cells == ["page auditée", "sous-domaine", "non cité"], cells
+
+
+def test_citation_compares_engines():
+    """Both engines side by side, matched by question; a question one engine was not asked says so."""
+    r = dict(report(), chatgpt=chatgpt())
+    r["chatgpt"]["questions"][0].update(question="Combien coûte l'isolation des combles ?", cited_level="domaine")
+    cit = section(render.render(r, CSS), "Êtes-vous cité ?")
+    first = [a for a in re.findall(r'<article class="question">.*?</article>', cit, re.S) if "des combles" in a][0]
+    assert re.findall(r'<span class="cited[^"]*">([^<]*)</span>', first) == ["Claude : page auditée",
+                                                                            "ChatGPT : domaine"], first
+    assert cit.count('<article class="question">') == 4 and "non posée" in cit, cit
+    del r["citation_test"]
+    cit = section(render.render(r, CSS), "Êtes-vous cité ?")
+    assert "ChatGPT" in cit and "Claude" not in cit and "non mesuré" not in cit.lower(), cit
 
 
 def chatgpt():
@@ -259,19 +274,20 @@ def chatgpt():
 
 
 def test_chatgpt_section():
-    title = "Ce que ChatGPT a cherché"
+    title = "Dans les coulisses de ChatGPT"
     assert title not in render.render(report(), CSS), "not run: no section"
     part = section(render.render(dict(report(), chatgpt=chatgpt()), CSS), title)
-    assert "Site cité : 0 sur 2 questions ; site lu sans être cité : 1" in part, part
+    assert "<b>3</b>" in part and "<b>1</b>" in part and "<b>0</b>" in part, "read, cited, yours"
+    assert "Lues chez vous, jamais citées" in part and "exemple.fr" in part, part
     assert "prix isolation 2026" in part and "Les guides publics dominent." in part, part
     assert "lu, non cité" in part and "aucune recherche web" in part, part
     assert "<b>Accueil</b>" not in part and "&lt;b&gt;Accueil&lt;/b&gt;" in part, "escaped"
-    assert re.search(r"guide\.example</td><td>1</td><td>1</td>", part), "domains: questions read, questions cited"
+    assert re.search(r"guide\.example</span>.*?cité dans 1, lu dans 1", part), "domains: questions cited, questions read"
 
 
 def test_chatgpt_without_account_says_so():
     chat = dict(chatgpt(), mode="sans compte", error="champ de question introuvable")
-    part = section(render.render(dict(report(), chatgpt=chat), CSS), "Ce que ChatGPT a cherché")
+    part = section(render.render(dict(report(), chatgpt=chat), CSS), "Dans les coulisses de ChatGPT")
     assert "recherches lancées ne sont pas visibles sans compte" in part, part
     assert "champ de question introuvable" in part, part
 
@@ -305,8 +321,26 @@ def test_missing_sections_render_non_mesure():
     for key in ("citation_test", "actions", "authority", "domain_facts", "limits", "summary"):
         del r[key]
     out = render.render(r, CSS)
-    for title in ("Accès des robots IA", "Autorité du domaine", "Test de citation", "Plan d'action"):
+    for title in ("Accès des robots IA", "Autorité du domaine", "Êtes-vous cité ?", "Plan d'action"):
         assert "non mesuré" in section(out, title).lower(), title
+
+
+def test_robots_of_several_hosts():
+    r = report()
+    r["domain_facts"]["other_hosts"] = [{"domain": "pro.exemple.fr", "robots": {"bots": [
+        {"token": "GPTBot", "allowed": True}]}, "llms_txt": {"present": True}}]
+    part = section(render.render(r, CSS), "Accès des robots IA")
+    assert "<th>exemple.fr</th><th>pro.exemple.fr</th>" in part, part
+    assert re.search(r"<td>GPTBot</td><td>[^<]*</td><td>Bloqué</td><td>Autorisé</td>", part), part
+    assert re.search(r"<td>OAI-SearchBot</td><td>[^<]*</td><td>Autorisé</td><td>inconnu</td>", part), part
+
+
+def test_pdf_button_only_with_a_pdf():
+    assert 'id="pdf"' not in render.render(report(), CSS)
+    r = dict(report(), domain='exemple.fr"><script>')
+    out = render.render(r, CSS, pdf=True)
+    assert '<a id="pdf" class="button" href="rapport.pdf" download="audit-geo-exemple.fr-script.pdf"' in out, out[:3000]
+    assert 'claude.use("downloads")' in out
 
 
 def test_cli_without_chrome():
@@ -319,6 +353,7 @@ def test_cli_without_chrome():
         assert code == 0, code
         assert Path(tmp, "out", "rapport.html").read_text(encoding="utf-8").startswith("<!DOCTYPE html>")
         assert not Path(tmp, "out", "rapport.pdf").exists()
+        assert 'id="pdf"' not in Path(tmp, "out", "rapport.html").read_text(encoding="utf-8"), "no PDF, no button"
         assert len(err.getvalue().strip().splitlines()) == 1 and "Chrome" in err.getvalue(), err.getvalue()
 
 

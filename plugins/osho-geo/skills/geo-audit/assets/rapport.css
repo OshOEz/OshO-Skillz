@@ -129,24 +129,52 @@ summary { display: flex; align-items: center; gap: 12px; min-height: 44px; width
 .proof > div { background: var(--panel); border-radius: 14px; padding: 14px 18px; margin-bottom: 6px; }
 .proof small { display: block; font-size: 14px; color: var(--soft); margin-bottom: 4px; }
 .proof pre { margin: 0; }
+.proof ul + small { margin-top: 14px; }
 .proof.code > div { background: var(--code); color: var(--lime); }
 .proof.code button { color: var(--lime); margin-bottom: 12px; }
 .proof.code button:hover { background: #ffffff1a; }
 pre { font: 13.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: auto; }
 
+.button { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 20px; border-radius: 99px; background: var(--lime); color: #00463c; font-weight: 650; text-decoration: none; }
+.button:hover { background: #fff; }
+.cover-tools { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; max-width: none; }
+
+/* Behind ChatGPT's answers */
+.funnel { display: grid; gap: 10px; margin: 24px 0 8px; }
+.funnel > div { display: grid; grid-template-columns: minmax(0, 1fr) 2.2em minmax(0, 11em); gap: 14px; align-items: center; }
+.funnel i { height: 44px; width: max(var(--v), 6px); border-radius: 10px; background: var(--line); }
+.funnel div:nth-child(2) i { background: light-dark(#a9c77b, #5d8f6a); }
+.funnel div:nth-child(3) i { background: var(--bar); }
+.funnel b { font-size: 26px; letter-spacing: -0.03em; text-align: right; }
+.sites { display: grid; gap: 10px; }
+.sites > div { display: grid; grid-template-columns: minmax(0, 17em) minmax(0, 1fr) minmax(0, 11em); gap: 14px; align-items: center; overflow-wrap: anywhere; line-height: 1.25; }
+.sites i { height: 16px; border-radius: 99px; background: linear-gradient(var(--bar), var(--bar)) 0 / var(--c) 100% no-repeat, linear-gradient(var(--line), var(--line)) 0 / var(--r) 100% no-repeat; }
+.sites .ours span { font-weight: 700; }
+.sites small { font-size: 14px; color: var(--soft); }
+
 /* Citation test */
+.engines { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 20px 56px; margin: 24px 0; }
+.engines .lead { margin-top: 6px; }
 .squares { display: flex; flex-wrap: wrap; gap: 8px; margin: 20px 0 8px; }
 .squares i { width: clamp(22px, 5vw, 44px); aspect-ratio: 1; border-radius: 10px; border: 2px solid var(--line); }
 .squares .site { background: var(--lime); border-color: light-dark(#a9c77b, var(--lime)); }
 .squares .page { background: var(--bar); border-color: var(--bar); }
 .question { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 20px; align-items: center; border-bottom: 1px solid var(--line); padding: 12px 0; }
 .question h4, section .question h4 { margin: 0; font-weight: 600; }
+.question > div { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .question .proof, .question > p { grid-column: 1 / -1; }
 .cited { padding: 4px 12px; border-radius: 99px; font-size: 14px; font-weight: 600; border: 1.5px solid var(--line); white-space: nowrap; }
 .cited.site { background: var(--lime); color: #00463c; border-color: transparent; }
 .cited.page { background: var(--bar); color: var(--bg); border-color: transparent; }
 
 @media screen and (max-width: 760px) {
+  .sites > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .funnel > div { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+  .funnel i { grid-column: 1 / -1; height: 28px; }
+  .funnel b { grid-row: 2; grid-column: 2; }
+  .funnel span { grid-row: 2; grid-column: 1; }
+  .question { grid-template-columns: minmax(0, 1fr); }
+  .question > div { justify-content: flex-start; }
   .cover-main { grid-template-columns: minmax(0, 1fr); }
   .stack thead { display: none; }
   .stack tr { display: grid; padding-block: 12px; border-bottom: 1px solid var(--line); }
@@ -163,7 +191,7 @@ pre { font: 13.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   body { font-size: 9.5pt; }
   p, li { max-width: none; }
-  nav, button { display: none; }
+  nav, button, .cover-tools { display: none; }
   #cover-section { border-radius: 6mm; padding: 10mm; }
   #content > section { padding: 7mm 0; }
   #content > section.page { break-before: page; }

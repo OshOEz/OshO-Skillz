@@ -25,7 +25,7 @@ Tu juges une seule page web pour un audit GEO : la page sera-t-elle comprise, cr
 
 1. `<skill>/references/aaron/core-eeat-benchmark.md` : la grille complète (section 2, la liste des 80 critères ; section 7, le détail de chacun).
 2. `<skill>/references/constats.md` : le format des constats et les règles de fond, qui priment sur la grille.
-3. `page.json` d'abord (titres, JSON-LD, texte avant le premier H2, passages de `citability`), puis `domain.json`.
+3. `page.json` d'abord (titres, JSON-LD, texte avant le premier H2, passages de `citability`), puis `domain.json` (si l'hôte de la page figure dans `other_hosts`, ses robots et son llms.txt sont là, pas à la racine).
 4. `page.html` peut être long ou minifié : ne pas le lire d'un bloc. Chercher ce qu'il faut avec Grep (auteur, mentions légales, témoignages, liens du pied de page), ou en extraire le texte visible :
    `python3 -c 'import html,re,sys; t=open(sys.argv[1],encoding="utf-8").read(); t=re.sub(r"(?is)<(script|style|noscript)\b.*?</\1>"," ",t); print(html.unescape(re.sub(r"\s+"," ",re.sub(r"<[^>]+>"," ",t)))[:60000])' "<page>/page.html"`
    Pour compter des balises dans une boucle, écrire la variable entre accolades devant un crochet : `for t in nav header footer; do grep -c "<${t}[ >]" "<page>/page.html"; done`. La forme `"<$t[ >]"` casse sous zsh (« bad math expression »).

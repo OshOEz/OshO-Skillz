@@ -71,6 +71,29 @@ SCRIPT = """<script>
         function() { button.textContent = 'Copie refusée : sélectionnez le code'; });
     });
   });
+  // Opened from a folder, the link downloads by itself; a published artifact must go through its host.
+  var pdf = document.getElementById('pdf');
+  if (pdf && window.claude && window.claude.use) {
+    var status = pdf.parentElement.querySelector('[role=status]');
+    var downloads = window.claude.use("downloads");
+    pdf.addEventListener('click', async function(event) {
+      event.preventDefault();
+      status.textContent = 'Préparation du PDF…';
+      try {
+        var host = await Promise.race([downloads, new Promise(function(done) { setTimeout(done, 8000, null); })]);
+        if (!host) {
+          status.textContent = 'Téléchargement indisponible dans cette vue : connectez-vous à Claude, ou demandez le PDF à l\'auteur.';
+          return;
+        }
+        var answer = await fetch(pdf.getAttribute('href'));
+        if (!answer.ok) throw new Error('PDF absent');
+        await host.save({filename: pdf.download, data: await answer.blob()});
+        status.textContent = 'PDF enregistré.';
+      } catch (error) {
+        status.textContent = error && error.code === 'declined' ? '' : 'Le PDF n\'a pas pu être téléchargé.';
+      }
+    });
+  }
   window.addEventListener('beforeprint', function() {
     document.querySelectorAll('details').forEach(function(d) { d.open = true; });
   });
@@ -212,7 +235,7 @@ def score_remark(page):
     return ""
 
 
-def cover(report):
+def cover(report, pdf=False):
     g = (report.get("global") or {}).get("score")
     badge = ('<span class="score-number">%d</span><span class="score-denom">/100</span>'
              '<span class="score-label">%s</span>' % (g, band(g)) if g is not None else
@@ -238,10 +261,13 @@ def cover(report):
     items = "".join('<div class="cover-meta-item"><span class="value">%s</span><span class="label">%s</span></div>'
                     % (value, label) for label, value in meta if value)
     day = " · %s" % french_date(report["date"]) if report.get("date") else ""
+    name = re.sub(r"[^a-z0-9.]+", "-", str(report.get("domain") or "site").lower()).strip("-")
+    button = ('<p class="cover-tools"><a id="pdf" class="button" href="rapport.pdf" download="audit-geo-%s.pdf">'
+              'Télécharger le PDF</a> <span role="status"></span></p>' % name) if pdf else ""
     return ('<header id="cover-section"><h1>%s</h1><p class="cover-domain">Audit de visibilité dans les moteurs de '
-            'réponse IA (GEO) · %s%s</p><div class="cover-main%s"><div class="geo-score-badge">%s</div>%s</div>'
+            'réponse IA (GEO) · %s%s</p>%s<div class="cover-main%s"><div class="geo-score-badge">%s</div>%s</div>'
             '<div class="cover-meta-grid">%s</div></header>'
-            % (e(report.get("brand")) or "Rapport d'audit GEO", e(report.get("domain")), day,
+            % (e(report.get("brand")) or "Rapport d'audit GEO", e(report.get("domain")), day, button,
                "" if chart else " alone", badge, chart, items))
 
 
@@ -277,13 +303,16 @@ def robots(report):
     facts = report.get("domain_facts") or {}
     bots = (facts.get("robots") or {}).get("bots") or []
     out = "<h2>Accès des robots IA</h2>"
+    others = [h for h in facts.get("other_hosts") or [] if isinstance(h, dict)]
     if bots:
         access = {True: "Autorisé", False: "Bloqué"}
         out += ("<p>Bloquer un robot d'entraînement est un choix du propriétaire du site ; bloquer un robot de "
                 "recherche retire le site des réponses de ce moteur. Ce sont des robots distincts.</p>")
-        out += table(["Robot", "Rôle", "Accès"], [
+        hosts = [{b.get("token"): b.get("allowed") for b in (h.get("robots") or {}).get("bots") or []} for h in others]
+        out += table(["Robot", "Rôle"] + ([e(facts.get("domain"))] + [e(h.get("domain")) for h in others] if others
+                                          else ["Accès"]), [
             [e(b.get("token")), e(BOTS.get(b.get("token"), b.get("note"))), access.get(b.get("allowed"), "inconnu")]
-            for b in bots])
+            + [access.get(h.get(b.get("token")), "inconnu") for h in hosts] for b in bots])
     else:
         out += NOT_MEASURED % "le fichier robots.txt n'a pas pu être lu."
     llms = facts.get("llms_txt") or {}
@@ -403,77 +432,111 @@ def cited_kind(question):
 
 
 def citation(report):
+    """The same questions asked to each engine, side by side."""
     test = report.get("citation_test") or {}
-    questions = test.get("questions") or []
-    out = "<h2>Test de citation</h2>"
-    if not questions:
+    engines = []
+    if test.get("questions"):
+        engines.append((test.get("engine") or "Claude", {q.get("question"): (q.get("cited"), q.get("sources") or [])
+                                                         for q in test["questions"]}))
+    asked = (report.get("chatgpt") or {}).get("questions")
+    if asked:
+        engines.append(("ChatGPT", {q.get("question"): (q.get("cited_level"), [p.get("url") for p in q.get("cited") or []])
+                                    for q in asked}))
+    out = "<h2>Êtes-vous cité ?</h2>"
+    if not engines:
         return out + NOT_MEASURED % "aucune question n'a été posée à un moteur de réponse."
-    kinds = [cited_kind(q) for q in questions]
-    out += ('<p class="lead"><strong>Pages auditées citées : %d sur %d questions ; site cité '
-            "(page auditée, domaine ou sous-domaine) : %d</strong>.</p><p>Moteur interrogé : %s.</p>" % (
-                kinds.count("page"), len(questions), sum(1 for k in kinds if k), e(test.get("engine"))))
-    out += '<div class="squares" aria-hidden="true">%s</div>' % "".join(
-        '<i class="%s"></i>' % k for k in sorted(kinds, key=["page", "site", ""].index))
-    for q, kind in zip(questions, kinds):
-        sources = q.get("sources") or []
-        out += '<article class="question"><h4>%s</h4><span class="cited %s">%s</span>%s</article>' % (
-            e(q.get("question")), kind, {"non": "non cité"}.get(q.get("cited"), e(q.get("cited"))),
-            toggle("%d source%s" % (len(sources), "s" * (len(sources) > 1)),
-                   "<ul>%s</ul>" % "".join("<li>%s</li>" % link(x) for x in sources)) if sources else "")
+    out += ("<p>Des questions que posent vos clients, sans nommer la marque. On regarde si le site est dans les "
+            'sources de la réponse.</p><div class="engines">')
+    for name, answers in engines:
+        kinds = sorted((cited_kind({"cited": level}) for level, _ in answers.values()), key=["page", "site", ""].index)
+        out += ('<div><h3>%s</h3><p class="lead">Site cité dans <strong>%d sur %d</strong> questions, une page auditée '
+                'dans %d.</p><div class="squares" aria-hidden="true">%s</div></div>' % (
+                    e(name), sum(1 for k in kinds if k), len(kinds), kinds.count("page"),
+                    "".join('<i class="%s"></i>' % k for k in kinds)))
+    out += "</div>"
+    for question in dict.fromkeys(q for _, answers in engines for q in answers):
+        pills, proofs = "", ""
+        for name, answers in engines:
+            level, sources = answers.get(question, (None, []))
+            label = "non posée" if level is None else {"non": "non cité"}.get(level, level)
+            pills += '<span class="cited %s">%s%s</span>' % (
+                cited_kind({"cited": level}), e(name.partition(" (")[0]) + " : " if len(engines) > 1 else "", e(label))
+            if sources:
+                proofs += "<small>%s</small><ul>%s</ul>" % (e(name), "".join("<li>%s</li>" % link(x) for x in sources))
+        out += '<article class="question"><h4>%s</h4><div>%s</div>%s</article>' % (
+            e(question), pills, toggle("Sources", proofs) if proofs else "")
     return out
 
 
 def chatgpt(report):
-    """What ChatGPT searched, read and cited (chatgpt.py); empty when it was not asked."""
+    """What ChatGPT read before answering, and what it kept; empty when it was not asked."""
     chat = report.get("chatgpt") or {}
     questions = chat.get("questions") or []
     if not chat:
         return ""
-    out = "<h2>Ce que ChatGPT a cherché</h2>"
+    out = ("<h2>Dans les coulisses de ChatGPT</h2><p>Avant de répondre, ChatGPT ouvre des pages puis n'en cite que "
+           "quelques-unes. Voici ce qu'il a lu, ce qu'il a retenu, et votre place à chaque étape.</p>")
     if chat.get("error"):
         out += "<p>Relevé interrompu : %s.</p>" % e(chat["error"])
     if not questions:
         return out
-    cited = [q for q in questions if q.get("cited_level") != "non"]
-    read_only = [q for q in questions if q.get("cited_level") == "non" and q.get("read_level") != "non"]
-    out += ('<p class="lead"><strong>Site cité : %d sur %d questions ; site lu sans être cité : %d</strong>.</p>'
-            % (len(cited), len(questions), len(read_only)))
-    out += "<p>Relevé du %s, mode %s.%s</p>" % (
-        french_date(chat.get("observed_at")), e(chat.get("mode")),
-        " Les recherches lancées ne sont pas visibles sans compte." if chat.get("mode") == "sans compte" else "")
+
+    def host(page):
+        return short(page.get("url")).partition("/")[0].lower()
+
+    domain = short(report.get("domain"))
+
+    def ours(page):
+        return bool(domain) and (host(page) == domain or host(page).endswith("." + domain))
+
+    read = [p for q in questions for p in q.get("read") or []]
+    cited = [p for q in questions for p in q.get("cited") or []]
+    steps = [(len(read), "pages lues"), (len(cited), "pages citées"),
+             (sum(1 for p in cited if ours(p)), "citations de votre site")]
+    out += '<div class="funnel">%s</div>' % "".join(
+        '<div><i style="--v:%d%%"></i><b>%d</b><span>%s</span></div>' % (
+            round(100 * n / len(read)) if read else 0, n, label) for n, label in steps)
     if chat.get("notes"):
         out += "<h4>Ce qui gagne</h4><ul>%s</ul>" % "".join("<li>%s</li>" % e(n) for n in chat["notes"])
-    read, quoted = Counter(), Counter()
-    for q in questions:
-        for pages, count in ((q.get("read"), read), (q.get("cited"), quoted)):
-            count.update({short(p.get("url")).partition("/")[0] for p in pages or []})
     if read:
-        top = sorted(read, key=lambda d: (-quoted[d], -read[d], d))[:15]
-        out += "<h4>Sites que ChatGPT lit et cite</h4>" + table(
-            ["Site", "Questions où il est lu", "Questions où il est cité"],
-            [[e(d), str(read[d]), str(quoted[d])] for d in top])
+        reads, quotes = Counter(), Counter()
+        for q in questions:
+            reads.update({host(p) for p in q.get("read") or []})
+            quotes.update({host(p) for p in q.get("cited") or []})
+        top = sorted(reads, key=lambda d: (-quotes[d], -reads[d], d))[:12]
+        out += '<h4>Les sites qui comptent, en nombre de questions</h4><div class="sites">%s</div>' % "".join(
+            '<div%s><span>%s</span><i style="--r:%d%%;--c:%d%%"></i><small>cité dans %d, lu dans %d</small></div>' % (
+                ' class="ours"' if ours({"url": d}) else "", e(d), 100 * reads[d] // len(questions),
+                100 * quotes[d] // len(questions), quotes[d], reads[d]) for d in top)
+        quoted = {p.get("url") for p in cited}
+        missed = Counter(p.get("url") for p in read if ours(p) and p.get("url") not in quoted)
+        if missed:
+            out += ("<h4>Lues chez vous, jamais citées</h4><p>ChatGPT connaît ces pages et ne les retient pas : ce sont "
+                    "les premières à retravailler.</p><ul>%s</ul>" % "".join(
+                        "<li>%s, lue pour %d question%s</li>" % (link(u), n, "s" * (n > 1))
+                        for u, n in missed.most_common(10)))
     out += "<h4>Question par question</h4>"
     for q in questions:
         level = q.get("cited_level")
-        if level != "non":
-            kind, label = cited_kind({"cited": level}), e(level)
-        else:
-            kind, label = "", "lu, non cité" if q.get("read_level") != "non" else "non cité"
-        quoted_urls = {p.get("url") for p in q.get("cited") or []}
+        kind = cited_kind({"cited": level})
+        label = level if kind else "lu, non cité" if q.get("read_level") != "non" else "non cité"
+        kept = {p.get("url") for p in q.get("cited") or []}
         blocks = ""
         if q.get("queries"):
-            blocks += toggle("%d recherche(s) lancée(s)" % len(q["queries"]),
+            blocks += toggle("Recherches lancées (%d)" % len(q["queries"]),
                              "<ul>%s</ul>" % "".join("<li>%s</li>" % e(x) for x in q["queries"]))
         if q.get("read"):
-            blocks += toggle("%d page(s) lue(s), %d citée(s)" % (len(q["read"]), len(quoted_urls)), "<ul>%s</ul>" % "".join(
+            blocks += toggle("Pages lues (%d), citées (%d)" % (len(q["read"]), len(kept)), "<ul>%s</ul>" % "".join(
                 "<li>%s<br>%s%s</li>" % (e(p.get("title")), link(p.get("url")),
-                                         " <strong>citée</strong>" if p.get("url") in quoted_urls else "")
-                for p in q["read"]))
+                                         " <strong>citée</strong>" if p.get("url") in kept else "")
+                for p in sorted(q["read"], key=lambda p: p.get("url") not in kept)))
         else:
             blocks += "<p>ChatGPT a répondu de mémoire, aucune recherche web.</p>"
-        out += '<article class="question"><h4>%s</h4><span class="cited %s">%s</span>%s</article>' % (
-            e(q.get("question")), kind, label, blocks)
-    return out
+        out += '<article class="question"><h4>%s</h4><div><span class="cited %s">%s</span></div>%s</article>' % (
+            e(q.get("question")), kind, e(label), blocks)
+    return out + "<p><em>Relevé du %s, mode %s, une seule passe par question.%s</em></p>" % (
+        french_date(chat.get("observed_at")), e(chat.get("mode")),
+        " Les recherches lancées ne sont pas visibles sans compte." if chat.get("mode") == "sans compte" else "")
 
 
 def actions(report):
@@ -506,15 +569,15 @@ def method(report):
     return out
 
 
-def render(report, css):
-    """Complete HTML document; every value from the report is escaped."""
+def render(report, css, pdf=False):
+    """Complete HTML document; every value from the report is escaped. `pdf`: rapport.pdf sits beside the page."""
     name = report.get("brand") or report.get("domain") or ""
     pages = report.get("pages") or []
     parts = [("synthese", "Synthèse", synthesis(report)), ("actions", "Plan d'action", actions(report)),
              ("pages", "Pages auditées", pages_table(report))]
     parts += [("page-%d" % i, "/" + short(p.get("url")).partition("/")[2], page_section(p))
               for i, p in enumerate(pages, 1)]
-    parts += [("citation", "Test de citation", citation(report)), ("chatgpt", "ChatGPT", chatgpt(report)),
+    parts += [("citation", "Êtes-vous cité ?", citation(report)), ("chatgpt", "Coulisses de ChatGPT", chatgpt(report)),
               ("robots", "Robots IA", robots(report)),
               ("autorite", "Autorité", authority(report)), ("methode", "Méthode et limites", method(report))]
     parts = [part for part in parts if part[2]]
@@ -547,7 +610,7 @@ def render(report, css):
 %s
 </body>
 </html>
-""" % (e(name), e(report.get("domain")), css, cover(report), nav, body, SCRIPT)
+""" % (e(name), e(report.get("domain")), css, cover(report, pdf), nav, body, SCRIPT)
 
 
 def chrome(lookup):
@@ -564,7 +627,8 @@ def main(argv=None, lookup=shutil.which):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     page = out / "rapport.html"
-    page.write_text(render(report, CSS_PATH.read_text(encoding="utf-8")), encoding="utf-8")
+    css = CSS_PATH.read_text(encoding="utf-8")
+    page.write_text(render(report, css), encoding="utf-8")
     print(page)
     if not args.pdf:
         return 0
@@ -582,6 +646,7 @@ def main(argv=None, lookup=shutil.which):
     if done.returncode != 0 or not pdf.exists():
         print("Chrome a échoué : %s" % done.stderr.strip()[-300:], file=sys.stderr)
         return 1
+    page.write_text(render(report, css, pdf=True), encoding="utf-8")  # the button, now that the file is there
     print(pdf)
     return 0
 
