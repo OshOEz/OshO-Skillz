@@ -242,6 +242,13 @@ def test_terms_are_never_accepted_for_the_user():
     assert page.fronts and 60 < page.age() < 100 and page.clicks == [], (page.fronts, page.clicks, page.age())
 
 
+def test_wall_wordings():
+    for text, wall in (("Connectez-vous pour continuer à utiliser X", True), ("Sign in to continue", True),
+                       ("Connectez-vous ou créez un compte pour l\u2019envoyer. Votre prompt est enregistré", True),
+                       ("Connectez-vous pour enregistrer l'activité", False), ("Se connecter", False)):
+        assert bool(chatgpt.WALL.search(text)) == wall, text
+
+
 def test_sign_in_wall_is_handed_to_the_user():
     with Clock() as clock:
         page, result = FakePage(clock, lambda t: "Réponse. Connectez-vous pour enregistrer" if t < 10 else

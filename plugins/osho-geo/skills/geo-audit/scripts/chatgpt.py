@@ -45,7 +45,7 @@ SILENT_LIMIT = 60  # seconds before a still page without any search counts as an
 HUMAN_LIMIT = 180  # seconds left to the user in front of a captcha
 PAUSE = 8  # seconds between two questions
 # A site that stops answering without an account. The user may sign in; no new profile is opened to start again.
-WALL = re.compile(r"(connectez-vous|inscrivez-vous|sign in|sign up|log in) (pour|to) continu", re.I)
+WALL = re.compile(r"(connectez-vous|inscrivez-vous|sign in|sign up|log in)( (ou|or) [^.]{3,30})? (pour|to) (continu|l.envoyer|send)", re.I)
 
 READ_KEYS = {"search_result_groups", "searchSources", "search_sources"}
 CITED_KEYS = {"content_references", "references", "componentResults", "citations"}
@@ -328,7 +328,6 @@ IN_A_FIELD = """() => { const e = document.activeElement;
 
 def ask(page, question, signed_in, site, desk):
     """Returns (address, search, bodies) for one question, in a new chat."""
-    yield from open_chat(page, site, desk)
     finished = []
 
     def keep(request):
@@ -337,13 +336,20 @@ def ask(page, question, signed_in, site, desk):
 
     page.on("requestfinished", keep)
     try:
-        page.locator(BOX).first.click(timeout=5000)
-        page.keyboard.insert_text(question)
-        yield 0.5
-        if not page.evaluate(IN_A_FIELD):  # a panel has opened meanwhile: Enter would press its button
-            yield from settled(page, site, desk)
+        for _ in range(3):
+            yield from open_chat(page, site, desk)
+            finished.clear()
+            page.locator(BOX).first.click(timeout=5000)
+            yield 0.5  # some swap their field for another one on the first click
+            if not page.evaluate(IN_A_FIELD):
+                continue
+            page.keyboard.insert_text(question)
+            yield 0.5
+            if page.evaluate(IN_A_FIELD):
+                page.keyboard.press("Enter")
+                break
+        else:  # something keeps the focus, a panel maybe: Enter would press its button
             return None, {"queries": [], "read": [], "cited": []}, []
-        page.keyboard.press("Enter")
         yield from wait_answer(page, lambda: best(bodies(list(finished)), site.parse)[0], site, desk)
         seen = bodies(list(finished))
         if signed_in:  # the saved conversation, queries included, only comes on a reload

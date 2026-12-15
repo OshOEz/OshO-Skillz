@@ -7,7 +7,7 @@
 | `chatgpt` (par défaut) | Chrome, sans compte | API OpenAI (`openai`) : donne aussi les recherches lancées |
 | `google-apercu`, `google-ia` (par défaut) | Chrome : l'Aperçu IA des résultats, et le Mode IA | pas d'API |
 | `perplexity` (sur demande) | Chrome : 2 questions sans compte, puis il faut se connecter dans l'onglet | API (`perplexity`) |
-| `duckduckgo`, `meta` (sur demande) | Chrome, sans compte, conditions à accepter | pas d'API |
+| `duckduckgo`, `meta` (sur demande) | Chrome, sans compte, conditions à accepter ; Meta demande un compte après une vingtaine de questions dans la journée | pas d'API |
 | `gemini`, `grok`, `mistral` (sur demande) | impossible : compte obligatoire | API (`gemini`, `xai`, `mistral`) |
 
 Les API sont **non testées** à ce jour avec une vraie clé. Une réponse d'API vient du modèle nu : elle peut différer de celle de l'application. Le rapport écrit « (API) » à côté du nom.
