@@ -78,6 +78,21 @@ def test_citation_level_computed():
     assert out["citation_test"]["questions"][0]["sources"] == sources["q1"]
 
 
+def test_citation_from_claude_json():
+    """claude.json (geo-moteurs) wins over editorial.json; a broken one is recorded and editorial.json is kept."""
+    old = dict(EDITORIAL, citation_test={"engine": "Claude", "questions": [{"question": "old", "sources": []}]})
+    with tempfile.TemporaryDirectory() as tmp:
+        audit(tmp)
+        write(Path(tmp, "claude.json"), [{"question": "q", "sources": ["https://exemple.fr/blog"]}, "broken"])
+        test = assemble.build(tmp, old)["citation_test"]
+        write(Path(tmp, "claude.json"), "[{")
+        broken = assemble.build(tmp, old)
+    assert test == {"engine": "Claude (recherche web)", "questions": [
+        {"question": "q", "sources": ["https://exemple.fr/blog"], "cited": "domaine"}]}, test
+    assert [q["question"] for q in broken["citation_test"]["questions"]] == ["old"], broken["citation_test"]
+    assert any("claude.json" in e["message"] for e in broken["domain_facts"]["errors"]), broken["domain_facts"]
+
+
 def test_citation_source_shapes():
     """A source given as {"url", "title"} counts; None or a number is skipped, never a crash."""
     sources = [None, 3, {"title": "sans url"}, {"url": "https://exemple.fr/x", "title": "Exemple"}]

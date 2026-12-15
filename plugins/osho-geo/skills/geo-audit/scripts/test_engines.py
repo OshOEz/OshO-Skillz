@@ -174,15 +174,18 @@ def test_api_shapes():
     assert urls(out["read"]) == [B, A] and urls(out["cited"]) == [A], out
     mistral = {"outputs": [{"type": "message.output", "content": [{"type": "text", "text": "x"}, {"type": "tool_reference", "url": A, "title": "T"}]}]}
     assert urls(engines.read_api(mistral)["cited"]) == [A]
+    openrouter = {"output": [{"type": "message", "content": [{"type": "output_text", "text": "x", "annotations": [
+        {"type": "url_citation", "url_citation": {"url": A, "title": "Combles"}}]}]}]}
+    assert engines.read_api(openrouter)["cited"] == [{"url": A, "title": "Combles"}], engines.read_api(openrouter)
 
 
 KEY = "cle-secrete-123"
 
 
-def through_api(tmp, engine, send):
+def through_api(tmp, engine, send, openrouter=False):
     out = Path(tmp, engine + ".json")
     with test_chatgpt.Clock():
-        chatgpt.drive([chatgpt.collect(None, ["q"], out, engines.api_site(engine, KEY, send), chatgpt.Desk(), mode="API")])
+        chatgpt.drive([chatgpt.collect(None, ["q"], out, engines.api_site(engine, KEY, send, openrouter), chatgpt.Desk(), mode="API")])
     return out.read_text(encoding="utf-8")
 
 
@@ -192,6 +195,18 @@ def test_key_goes_only_in_its_header():
         saved = through_api(tmp, "gemini", lambda url, headers, body: (sent.append((url, headers, body)), {"steps": []})[1])
     url, headers, body = sent[0]
     assert headers == {"x-goog-api-key": KEY} and KEY not in url + json.dumps(body) + saved, sent
+
+
+def test_openrouter_key_goes_only_to_openrouter():
+    """Native search only: any other engine would answer for Gemini from another index."""
+    sent = []
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = through_api(tmp, "gemini", lambda url, headers, body: (sent.append((url, headers, body)), {"output": []})[1], True)
+    url, headers, body = sent[0]
+    assert url == "https://openrouter.ai/api/v1/responses" and headers == {"Authorization": "Bearer " + KEY}, sent
+    assert body["model"] == "google/gemini-3.8-flash" and body["tools"] == [{"type": "openrouter:web_search", "parameters": {
+        "engine": "native", "user_location": {"type": "approximate", "country": "FR"}}}], body
+    assert json.loads(saved)["engine"] == "Gemini (OpenRouter)" and KEY not in url + json.dumps(body) + saved, saved
 
 
 def test_key_never_in_an_error():
@@ -229,8 +244,9 @@ def test_redirection_never_carries_the_key():
     assert engines.NoRedirect().redirect_request(None, None, 302, "", {}, "https://ailleurs.example/") is None
 
 
-def ran(engines_asked, names, read, window_fails=False, before=None, resume=False):
-    """Runs engines.ask with fake sites and APIs; returns (errors, {file: content}, tabs opened)."""
+def ran(engines_asked, names, read, window_fails=False, before=None, resume=False, api=(), sent=None):
+    """Runs engines.ask with fake sites and APIs; returns (errors, {file: content}, tabs opened). A call left by a
+    killed run is there at the start. `sent`: gets (engine, key, through OpenRouter) of each API asked."""
     tabs, answer = [], ("v", {"queries": [], "read": [{"url": A, "title": ""}], "cited": []}, [])
 
     def fake_ask(page, question, signed_in, site, desk):
@@ -245,12 +261,15 @@ def ran(engines_asked, names, read, window_fails=False, before=None, resume=Fals
 
     sites, apis = engines.SITES, engines.api_site
     engines.SITES = {k: SimpleNamespace(**dict(vars(v), ask=fake_ask)) for k, v in sites.items()}
-    engines.api_site = lambda engine, key: SimpleNamespace(name=engines.APIS[engine][1], ask=fake_ask, retry=None)
+    engines.api_site = lambda engine, key, openrouter=False: (sent.append((engine, key, openrouter)) if sent is not None else None,
+                                                             SimpleNamespace(**dict(vars(apis(engine, key, openrouter=openrouter)),
+                                                                                    ask=fake_ask, retry=None)))[1]
     try:
         with tempfile.TemporaryDirectory() as tmp, test_chatgpt.Clock() as clock:
-            for name, content in (before or {}).items():
+            for name, content in dict({"a-toi.json": {}}, **(before or {})).items():
+                Path(tmp, name).parent.mkdir(exist_ok=True)
                 Path(tmp, name).write_text(json.dumps(content), encoding="utf-8")
-            errors = engines.ask(["q"], Path(tmp), engines_asked, resume, names=lambda: names, read=read, window=window)
+            errors = engines.ask(["q"], Path(tmp), engines_asked, resume, names=lambda: names, read=read, window=window, api=api)
             files = {f.relative_to(tmp).as_posix(): json.loads(f.read_text(encoding="utf-8")) for f in Path(tmp).rglob("*.json")}
     finally:
         engines.SITES, engines.api_site = sites, apis
@@ -267,6 +286,28 @@ def test_each_engine_its_way():
         "moteurs/gemini.json": ("Gemini (API)", "API"), "moteurs/mistral.json": ("Mistral (API)", "API")}, files
     assert len(tabs) == 2 and errors["mistral"] == "clé API absente", (len(tabs), errors)
     assert [e for e, error in errors.items() if error] == ["mistral"], errors
+    assert "a-toi.json" not in files, "an old call must not outlive its run"
+
+
+def test_browser_first_where_it_needs_no_account():
+    """ChatGPT stays in the browser with a key, unless --api names it; Perplexity takes its key."""
+    stored = {"openai": "o", "perplexity": "p"}
+    _, files, _ = ran(["chatgpt", "perplexity"], list(stored), lambda: stored)
+    assert (files["chatgpt.json"]["mode"], files["moteurs/perplexity.json"]["mode"]) == ("sans compte", "API"), files
+    _, files, _ = ran(["chatgpt"], list(stored), lambda: stored, api=["chatgpt"])
+    assert files["chatgpt.json"]["engine"] == "ChatGPT (API)", files
+    errors, files, _ = ran(["chatgpt"], [], lambda: {}, api=["chatgpt"])
+    assert errors["chatgpt"] == "clé API absente", errors
+
+
+def test_openrouter_when_there_is_no_direct_key():
+    """Each engine its own key first; OpenRouter for the others, never for Mistral nor Google."""
+    sent, stored = [], {"gemini": "g", "openrouter": "r"}
+    errors, files, _ = ran(["gemini", "grok", "mistral", "perplexity", "google-ia"], list(stored), lambda: stored, sent=sent)
+    assert sorted(x for x in sent if x[1]) == [("gemini", "g", False), ("grok", "r", True), ("perplexity", "r", True)], sent
+    assert (files["moteurs/grok.json"]["engine"], files["moteurs/grok.json"]["mode"]) == ("Grok (OpenRouter)", "OpenRouter"), files
+    assert files["moteurs/gemini.json"]["mode"] == "API" and files["moteurs/google-ia.json"]["mode"] == "sans compte", files
+    assert [e for e, error in errors.items() if error] == ["mistral"], errors
 
 
 def test_refused_keychain_stops_only_the_apis():
@@ -280,10 +321,14 @@ def test_refused_keychain_stops_only_the_apis():
 def test_resume_never_marks_what_it_keeps():
     """Read in the browser, then a key is stored: the answers stay as they are, and the run says so."""
     old = {"engine": "ChatGPT", "mode": "sans compte", "error": None, "questions": [{"question": "q", "found_at": "u"}]}
-    errors, files, _ = ran(["chatgpt"], ["openai"], lambda: {"openai": "k"}, before={"chatgpt.json": old}, resume=True)
+    errors, files, _ = ran(["chatgpt"], ["openai"], lambda: {"openai": "k"}, before={"chatgpt.json": old}, resume=True,
+                           api=["chatgpt"])
     assert files["chatgpt.json"] == old and "laissé tel quel" in errors["chatgpt"], (files, errors)
-    errors, files, _ = ran(["chatgpt"], ["openai"], lambda: {"openai": "k"}, before={"chatgpt.json": old})
+    errors, files, _ = ran(["chatgpt"], ["openai"], lambda: {"openai": "k"}, before={"chatgpt.json": old}, api=["chatgpt"])
     assert files["chatgpt.json"]["mode"] == "API" and errors["chatgpt"] is None, files
+    old = dict(old, engine="Grok (API)", mode="API")
+    errors, files, _ = ran(["grok"], ["openrouter"], lambda: {"openrouter": "r"}, before={"moteurs/grok.json": old}, resume=True)
+    assert files["moteurs/grok.json"] == old and "« API »" in errors["grok"], (files, errors)
 
 
 def test_no_chrome_is_written_down():

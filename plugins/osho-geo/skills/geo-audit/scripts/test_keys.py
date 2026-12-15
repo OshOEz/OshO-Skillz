@@ -141,6 +141,13 @@ def test_only_our_variables():
     assert keys.names(empty, environ) == ["xai"] and keys.read(empty, environ) == {"xai": "xai-1"}
 
 
+def test_openrouter_key():
+    chain = Keychain()
+    code, out, names, stored = call(chain, "set", "openrouter")
+    assert code == 0 and names == ["openrouter"] and stored == {"openrouter": SECRET} and SECRET not in out, (code, names)
+    assert keys.from_environment({"OSHO_GEO_OPENROUTER_KEY": "or-1"}) == {"openrouter": "or-1"}
+
+
 if __name__ == "__main__":
     failed = 0
     for name, test in [(k, v) for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]:

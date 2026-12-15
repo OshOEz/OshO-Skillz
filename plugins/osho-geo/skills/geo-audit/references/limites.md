@@ -1,6 +1,6 @@
 # Méthode et limites
 
-Ce que l'audit mesure, juge et ne mesure pas. La section « Méthode et limites » du rapport reprend la méthode d'elle-même ; ce fichier donne les lignes à mettre dans `limits` d'`editorial.json`.
+Ce que l'audit mesure, juge et ne mesure pas. La section « Méthode et limites » du rapport reprend la méthode d'elle-même ; ce fichier donne les lignes à mettre dans `limits` d'`editorial.json`. Celles que les fichiers ne montreront pas s'écrivent dans `$A/limites.txt` au moment où elles se constatent (`references/regles.md`).
 
 ## Mesuré par script
 
@@ -34,5 +34,8 @@ Selon l'audit :
 - Page utilitaire notée avec des critères pensés pour des articles en échec : « <url> : certains critères pensés pour des articles (T09, Ept05, E09, R05…) sont comptés sur cette page utilitaire et tirent sa note vers le bas. »
 - Page dont la note est écartée par `score.py` (`score` à `null`, `thin_dimensions` non vide) : rien à ajouter, la section de la page dit pourquoi.
 - Note refusée par `score.py` (code 1) : « <url> : note non calculée, <message d'erreur en français> ».
+- Agent de page en échec deux fois : « <url> : page non jugée, le jugement n'a pas abouti. »
+- Note d'autorité impossible (connecteur, critère bloquant non observé) : « Autorité du domaine non notée : T03, T05 ou T09 n'ont pas pu être observés. »
+- Sans validation (l'utilisateur a demandé de tout faire sans l'interroger) : « Test de citation : questions et moteurs retenus sans validation de l'utilisateur. »
 - Test de citation : les lignes de `references/test-citation.md`.
 - Autres moteurs : les lignes de `references/moteurs.md` et, pour ChatGPT, de `references/chatgpt.md`.
