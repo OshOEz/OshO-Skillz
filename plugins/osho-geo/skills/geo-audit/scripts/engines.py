@@ -10,12 +10,12 @@ Usage:
   uv run engines.py ask <questions.txt> --out <audit-dir> [--engines a,b,…] [--resume] [--no-keys]
       -> <audit-dir>/chatgpt.json for ChatGPT, <audit-dir>/moteurs/<engine>.json for the others
 
-In a visible Chrome, without an account: chatgpt, google-apercu, google-ia, perplexity, duckduckgo, meta.
+In one visible Chrome window, a tab per site, all at work together, without an account: chatgpt, google-apercu, google-ia, perplexity, duckduckgo, meta.
 With an API key (see keys.py), through the official API: chatgpt, gemini, grok, perplexity, mistral. An engine that
 has both uses its key, unless --no-keys. Not asked for: an engine is only run when it is named, or by default
-chatgpt, google-apercu, google-ia and perplexity.
-The user solves the human checks and accepts the terms in the window; nothing is ever clicked or worked around for
-them. Keys are read here only, sent only to their own provider, and never printed or written.
+chatgpt, google-apercu and google-ia. Perplexity answers two questions without an account, then asks to sign in.
+The user solves the human checks and accepts the terms: the tab that needs them comes to the front, one at a time.
+Nothing is ever clicked or worked around for them. Keys are read here only, sent only to their own provider, and never printed or written.
 Only the browser needs Playwright; the rest is standard library.
 """
 import argparse
@@ -23,10 +23,8 @@ import html
 import json
 import re
 import sys
-import time
 import urllib.error
 import urllib.request
-from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote, urlsplit
@@ -35,7 +33,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chatgpt  # noqa: E402
 import keys  # noqa: E402
 
-DEFAULT = ("chatgpt", "google-apercu", "google-ia", "perplexity")
+DEFAULT = ("chatgpt", "google-apercu", "google-ia")
 EMPTY = {"queries": [], "read": [], "cited": []}
 
 
@@ -153,49 +151,52 @@ CARD = re.compile(r'\["[0-9a-f]{8}-[0-9a-f-]{27}",\["((?:[^"\\]|\\.){3,300})","'
                   r'"(https?://[^"/]+)/?",\["[^"]*"\],"/goto\?url=', re.S)  # its site, its name, the encrypted address
 OVERVIEW = """() => {
   const titles = /^(Aperçu IA|Aperçu généré par l.IA|AI Overview)$/;
+  let there = false;
   for (const e of document.querySelectorAll('strong, h1, h2, h3, [role=heading], div, span')) {
     if (e.children.length || !titles.test((e.textContent || '').trim())) continue;
+    there = true;
     for (let up = e.parentElement; up && up !== document.body; up = up.parentElement)
-      if (up.innerHTML.includes('/goto?url')) return up.innerHTML;
+      if (up.innerHTML.includes('/goto?url')) return {there, html: up.innerHTML};
   }
-  return null;
+  return {there, html: ''};
 }"""
 
 
 def read_google(text):
     """`exact` false: Google gives the site and the title of a source, not its address."""
-    text = html.unescape(text).replace("\\u003d", "=").replace("\\u0026", "&").replace("\\/", "/").replace('\\"', '"')
+    text = html.unescape(text).replace("\\u003d", "=").replace("\\u0026", "&").replace("\\/", "/")
     pages = {}
-    for title, site in CARD.findall(text):
-        pages.setdefault((site, title), {"url": site + "/", "title": title, "exact": False})
+    for form in (text, text.replace('\\\\\\"', "\u201d").replace('\\"', '"')):  # as such, or inside a script's string
+        for title, site in CARD.findall(form):
+            try:
+                title = json.loads('"%s"' % title)
+            except ValueError:
+                pass
+            pages.setdefault((site, title), {"url": site + "/", "title": title, "exact": False})
+        if pages:
+            break
     return {"queries": [], "read": list(pages.values()), "cited": list(pages.values())}
 
 
-def ask_google(page, question, signed_in, site):
+def ask_google(page, question, signed_in, site, desk):
     page.goto("https://www.google.com/search?hl=fr&gl=fr&q=" + quote(question) + site.home, wait_until="domcontentloaded")
-    start = time.time()
-    if "/sorry" in page.url:
-        chatgpt.announce(site)
-        page.bring_to_front()
-    while "/sorry" in page.url:
-        if time.time() - start > chatgpt.HUMAN_LIMIT:
-            raise chatgpt.Stop("contrôle humain de Google non résolu")
-        page.wait_for_timeout(1000)
-    refuse = page.get_by_role("button", name=re.compile(r"tout refuser|reject all", re.I)).first
-    try:
-        refuse.wait_for(timeout=4000)
-        refuse.click()
-    except Exception:
-        pass  # no consent banner
-    for _ in range(6):
-        page.wait_for_timeout(3000)
-        content = page.content() if site.home else page.evaluate(OVERVIEW)
-        found = read_google(content or "")
+    checked = lambda: "/sorry" in page.url  # noqa: E731
+    looked = False  # on the results page, without any overview
+    for _ in range(7):
+        yield from chatgpt.person(page, site, desk, lambda: not checked(), checked)  # it may come late
+        yield 3
+        chatgpt.refuse_cookies(page)
+        address = urlsplit(page.url)
+        if checked() or (address.hostname, address.path) != ("www.google.com", "/search"):
+            continue
+        shown = {"there": True, "html": page.content()} if site.home else page.evaluate(OVERVIEW)
+        found = read_google(shown["html"])
         if found["read"]:
-            page.wait_for_timeout(3000)  # the last sources come with the end of the answer
-            content = page.content() if site.home else page.evaluate(OVERVIEW)
-            return "www.google.com", read_google(content or ""), []
-    if not site.home:  # an answer without an overview is a fact, not a failed reading
+            yield 3  # the last sources come with the end of the answer
+            shown = {"html": page.content()} if site.home else page.evaluate(OVERVIEW)
+            return "www.google.com", read_google(shown["html"]), []
+        looked = not shown["there"]
+    if looked:  # an answer without an overview is a fact; an overview that cannot be read is not
         return "www.google.com", dict(EMPTY, absent=True), []
     return None, dict(EMPTY), []
 
@@ -226,21 +227,23 @@ def read_api(answer):
         elif kind == "web_search_call":
             action = node.get("action") if isinstance(node.get("action"), dict) else {}
             found.query(action.get("queries") or action.get("query") or [])
-            for page in action.get("sources") or []:
+            for page in action["sources"] if isinstance(action.get("sources"), list) else []:
                 if isinstance(page, dict):
                     found.page(found.read, page.get("url"), page.get("title"))
         elif kind == "google_search_call":
-            found.query((node.get("arguments") or {}).get("queries") or [])
+            for inner in walk(node.get("arguments")):
+                found.query(inner.get("queries") or [])
         elif kind == "search_results":
             found.query(node.get("queries") or [])
-            for page in node.get("results") or []:
+            for page in node["results"] if isinstance(node.get("results"), list) else []:
                 if isinstance(page, dict):
                     number = page.get("id")
                     pages[number if isinstance(number, int) else len(pages) + 1] = (page.get("url"), page.get("title"))
                     found.page(found.read, page.get("url"), page.get("title"))
         elif kind == "output_text":
             texts.append(str(node.get("text") or ""))
-    for url in answer.get("citations") or [] if isinstance(answer, dict) else []:  # xAI: every page met
+    met = answer.get("citations") if isinstance(answer, dict) else None
+    for url in met if isinstance(met, list) else []:  # xAI: every page met
         found.page(found.read, url, "")
     numbered(found, pages, texts)
     return found.result()
@@ -277,29 +280,27 @@ def post(url, headers, body):
 
 
 def api_site(engine, key, send=post):
-    """The API as a site, so that chatgpt.run writes the same file."""
+    """The API as a site, so that chatgpt.collect writes the same file."""
     _, name, url, header, request = APIS[engine]
 
-    def ask(page, question, signed_in, site):
+    def ask(page, question, signed_in, site, desk):
+        yield 0.5
         for attempt in (1, 2):
             try:
                 found = read_api(send(url, {header: ("Bearer " if header == "Authorization" else "") + key}, request(question)))
-                return urlsplit(url).hostname, found, []
+                if any("/grounding-api-redirect/" in p["url"] for p in found["cited"]):
+                    raise chatgpt.Stop("%s masque l'adresse de ses sources : lecteur à adapter" % name)
+                return urlsplit(url).hostname if any(found.values()) else None, found, []
             except urllib.error.HTTPError as exc:
                 if exc.code in (429, 500, 502, 503, 529) and attempt == 1:
-                    page.wait_for_timeout(20000)
+                    yield 20
                     continue
-                detail = exc.read().decode("utf-8", "replace")[:300].replace(key, "[clé]")
-                raise chatgpt.Stop("%s a répondu %d : %s" % (name, exc.code, " ".join(detail.split())))
-            except (OSError, ValueError) as exc:
-                raise chatgpt.Stop("%s injoignable : %s" % (name, str(exc).replace(key, "[clé]")[:200]))
+                detail = exc.read().decode("utf-8", "replace").replace(key, "[clé]")[:300]  # replaced before it is cut
+                raise chatgpt.Stop("%s a répondu %d : %s" % (name, exc.code, " ".join(detail.split()))) from None
+            except (OSError, ValueError) as exc:  # the text of such an error may hold the header, key included
+                raise chatgpt.Stop("%s injoignable (%s)" % (name, type(exc).__name__)) from None
 
-    return _site(name, url, ask=ask)
-
-
-@contextmanager
-def no_window(signed_in=False):
-    yield SimpleNamespace(wait_for_timeout=lambda ms: time.sleep(min(ms, 20000) / 1000 if ms > 8000 else 0.5))
+    return _site(name, url, ask=ask, retry=" Cherche sur le web.")
 
 
 # ---- Command line
@@ -311,50 +312,52 @@ def how(engine, stored):
     return "navigateur" if engine in SITES else ""
 
 
-def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, read=keys.read, run=chatgpt.run,
-        window=chatgpt.window):
-    """One file per engine. Returns {engine: error or None}."""
+def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, read=keys.read, window=chatgpt.window):
+    """One file per engine. The APIs first, then one Chrome window with a tab per site, all at work together.
+    Returns {engine: error or None}."""
     stored = names() if use_keys else []
     ways = {engine: how(engine, stored) for engine in engines}
-    secret, errors = {}, {}
+    paths = {e: out / "chatgpt.json" if e == "chatgpt" else out / "moteurs" / (e + ".json") for e in engines}
+    (out / "moteurs").mkdir(parents=True, exist_ok=True)
+    secret, refused = {}, None
     if "clé" in ways.values():
         try:
             secret = read()
         except PermissionError as exc:
-            for engine, way in ways.items():
-                if way == "clé":
-                    errors[engine] = str(exc)
-    (out / "moteurs").mkdir(parents=True, exist_ok=True)
-
-    def one(engine, site, opened, mode):
-        path = out / "chatgpt.json" if engine == "chatgpt" else out / "moteurs" / (engine + ".json")
-        errors[engine] = run(questions, path, False, resume, site, opened, mode)["error"]
-
-    google = [e for e in engines if e.startswith("google-")]
+            secret, refused = keys.from_environment(), str(exc)
+    desk, apis, sites = chatgpt.Desk(), [], []
     for engine in engines:
-        way = ways[engine]
-        if engine in errors:
+        if ways[engine] == "navigateur":
+            sites.append(engine)
             continue
-        if not way:
-            errors[engine] = "clé API nécessaire : python3 keys.py set %s, dans un Terminal" % APIS[engine][0]
-        elif way == "clé":
-            one(engine, api_site(engine, secret[APIS[engine][0]]), no_window, "API")
-        elif engine in google:  # one window for both, so that one human check is enough
-            try:
-                with window() as page:
-                    for same in google:
-                        one(same, SITES[same], lambda signed_in: shared(page), None)
-            except Exception as exc:
-                for same in google:
-                    errors.setdefault(same, str(exc).splitlines()[0][:300])
-        else:
-            one(engine, SITES[engine], window, None)
-    return errors
+        provider, name = APIS[engine][:2]
+        failed = None if provider in secret else refused if provider in stored and refused else (
+            "clé API nécessaire : keys.py set %s, dans un Terminal" % provider)
+        apis.append(chatgpt.collect(None, questions, paths[engine], api_site(engine, secret.get(provider, "")), desk,
+                                    resume=resume, mode="API", failed=failed))
+    chatgpt.drive(apis)
 
+    def task(engine, page=None, failed=None):
+        return chatgpt.collect(page, questions, paths[engine], SITES[engine], desk, resume=resume, failed=failed)
 
-@contextmanager
-def shared(page):
-    yield page
+    def in_turn(page, same):
+        for engine in same:
+            yield from task(engine, page)
+
+    if sites:
+        google = [e for e in sites if e.startswith("google-")]  # one tab for both, so that one check is enough
+        groups = ([google] if google else []) + [[e] for e in sites if e not in google]
+        started = False
+        try:
+            with window() as tab:
+                pages = [tab() for _ in groups]
+                started = True
+                chatgpt.drive([in_turn(page, same) for page, same in zip(pages, groups)], pages)
+        except Exception as exc:  # Chrome or Playwright missing
+            if started:
+                raise
+            chatgpt.drive([task(e, failed=str(exc).splitlines()[0][:300]) for e in sites])
+    return {e: json.loads(paths[e].read_text(encoding="utf-8"))["error"] for e in engines}
 
 
 def main(argv=None):
@@ -384,8 +387,6 @@ def main(argv=None):
     if not questions:
         p.error("no question in %s" % args.questions)
     errors = ask(questions, Path(args.out), engines, args.resume, not args.no_keys)
-    for engine, error in errors.items():
-        print("%s : %s" % (engine, error or "complet"), file=sys.stderr if error else sys.stdout)
     return 1 if any(errors.values()) else 0
 
 

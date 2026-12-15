@@ -13,6 +13,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import chatgpt  # noqa: E402
 import engines  # noqa: E402
+import keys  # noqa: E402
+import test_chatgpt  # noqa: E402
 
 A, B, C = "https://exemple.fr/combles", "https://guide.example/a", "https://autre.example/b"
 
@@ -59,60 +61,90 @@ def test_google():
     assert [(p["url"], p["title"], p["exact"]) for p in out["cited"]] == [
         ("https://exemple.fr/", "Isoler ses combles | Exemple", False), ("https://guide.example/", "Le \u2019guide\u2019", False)], out
     assert engines.read_google("<html>rien</html>") == engines.EMPTY
+    quoted = 'Le "Guide" des combles'
+    plain, script = card(quoted, "https://exemple.fr"), json.dumps(html.unescape(card(quoted, "https://exemple.fr")))
+    assert engines.read_google(plain)["read"][0]["title"] == quoted, engines.read_google(plain)
+    assert "Guide" in engines.read_google(script)["read"][0]["title"], engines.read_google(script)
+    escaped = card("Chauffage", "https://exemple.fr").replace("Chauffage", "R\\u00e9novation")
+    assert engines.read_google(escaped)["read"][0]["title"] == "Rénovation", engines.read_google(escaped)
 
 
 class GooglePage:
-    """A results page whose human check lasts `sorry` seconds; `overview` is the HTML around the AI answer, or None."""
-    def __init__(self, overview, sorry=0):
-        self.overview, self.sorry, self.clock = overview, sorry, 0
+    """A results page. `overview`: the HTML around the AI answer, or None. The human check lasts from `late` to
+    `late + sorry` seconds; `where`: another address the page is stuck on."""
+    def __init__(self, clock, overview, sorry=0, late=0, where=None):
+        self.clock, self.start, self.overview, self.fronts = clock, clock.now, overview, 0
+        self.sorry, self.late, self.where = sorry, late, where
 
     @property
     def url(self):
-        return "https://www.google.com/" + ("sorry/index" if self.clock < self.sorry else "search")
+        if self.sorry and self.late <= self.clock.now - self.start < self.late + self.sorry:
+            return "https://www.google.com/sorry/index"
+        return self.where or "https://www.google.com/search?q=x"
 
     def goto(self, url, wait_until):
         assert "o%C3%B9%20l%27isoler" in url, url
 
     def bring_to_front(self):
-        pass
+        self.fronts += 1
+
+    def is_closed(self):
+        return False
 
     def wait_for_timeout(self, ms):
-        self.clock += ms / 1000
+        self.clock.move(ms / 1000)
 
     def get_by_role(self, role, name):
-        return SimpleNamespace(first=self)
-
-    def wait_for(self, timeout):
-        raise RuntimeError("no consent banner")
+        return SimpleNamespace(first=SimpleNamespace(is_visible=lambda: False))
 
     def evaluate(self, script):
-        return self.overview
+        return {"there": self.overview is not None, "html": self.overview or ""}
 
     def content(self):
         return self.overview or ""
 
 
-def asked(page, engine):
-    real, engines.time.time = engines.time.time, lambda: page.clock
-    try:
-        with contextlib.redirect_stderr(io.StringIO()) as said:
-            return engines.ask_google(page, "où l'isoler ?", False, engines.SITES[engine]), said.getvalue()
-    finally:
-        engines.time.time = real
+def asked(overview, engine, **kw):
+    """(what ask_google returns, the page) ; a Stop is raised."""
+    got = []
+
+    def task(page):
+        try:
+            got.append((yield from engines.ask_google(page, "où l'isoler ?", False, engines.SITES[engine], chatgpt.Desk())))
+        except chatgpt.Stop as exc:
+            got.append(exc)
+    with test_chatgpt.Clock() as clock:
+        page = GooglePage(clock, overview, **kw)
+        test_chatgpt.silent(lambda: chatgpt.drive([task(page)], [page]))
+    if isinstance(got[0], chatgpt.Stop):
+        raise got[0]
+    return got[0], page
 
 
 def test_google_without_overview_is_a_fact():
-    (where, found, _), _ = asked(GooglePage(None), "google-apercu")
+    (where, found, _), _ = asked(None, "google-apercu")
     assert where and found.get("absent") and not found["read"], (where, found)
-    (where, found, _), _ = asked(GooglePage(None), "google-ia")
+    (where, found, _), _ = asked(None, "google-ia")
     assert where is None and "absent" not in found, "an AI Mode page that cannot be read is a failure"
 
 
+def test_google_unreadable_is_not_absent():
+    """Stuck on the consent page, or an overview whose sources cannot be read: a failure, not a fact."""
+    for overview, kw in ((None, {"where": "https://consent.google.com/m?x"}), ("<b>nouveau format</b>", {})):
+        (where, found, _), _ = asked(overview, "google-apercu", **kw)
+        assert where is None and "absent" not in found, (kw, where, found)
+
+
+def test_google_late_check():
+    (where, found, _), page = asked(card("Combles", "https://exemple.fr"), "google-apercu", sorry=40, late=2)
+    assert where and urls(found["cited"]) == ["https://exemple.fr/"] and page.fronts == 1, (found, page.fronts)
+
+
 def test_google_waits_for_the_person():
-    (where, found, _), said = asked(GooglePage(card("Combles", "https://exemple.fr"), sorry=30), "google-apercu")
-    assert where and urls(found["cited"]) == ["https://exemple.fr/"] and "action dans la fenêtre" in said, (found, said)
+    (where, found, _), page = asked(card("Combles", "https://exemple.fr"), "google-apercu", sorry=30)
+    assert where and urls(found["cited"]) == ["https://exemple.fr/"] and page.fronts == 1, (found, page.fronts)
     try:
-        asked(GooglePage("", sorry=10 ** 6), "google-apercu")
+        asked("", "google-apercu", sorry=10 ** 6)
         raise AssertionError("must stop")
     except chatgpt.Stop:
         pass
@@ -143,68 +175,114 @@ def test_api_shapes():
 KEY = "cle-secrete-123"
 
 
+def through_api(tmp, engine, send):
+    out = Path(tmp, engine + ".json")
+    with test_chatgpt.Clock():
+        chatgpt.drive([chatgpt.collect(None, ["q"], out, engines.api_site(engine, KEY, send), chatgpt.Desk(), mode="API")])
+    return out.read_text(encoding="utf-8")
+
+
 def test_key_goes_only_in_its_header():
     sent = []
-    site = engines.api_site("gemini", KEY, lambda url, headers, body: (sent.append((url, headers, body)), {"steps": []})[1])
-    site.ask(None, "q", False, site)
-    (url, headers, body), = sent
-    assert headers == {"x-goog-api-key": KEY} and KEY not in url + json.dumps(body), sent
+    with tempfile.TemporaryDirectory() as tmp:
+        saved = through_api(tmp, "gemini", lambda url, headers, body: (sent.append((url, headers, body)), {"steps": []})[1])
+    url, headers, body = sent[0]
+    assert headers == {"x-goog-api-key": KEY} and KEY not in url + json.dumps(body) + saved, sent
 
 
 def test_key_never_in_an_error():
     def refuse(url, headers, body):
         raise urllib.error.HTTPError(url, 401, "no", {}, io.BytesIO(("bad key " + KEY).encode()))
     with tempfile.TemporaryDirectory() as tmp:
-        site = engines.api_site("grok", KEY, refuse)
-        with contextlib.redirect_stdout(io.StringIO()):
-            result = chatgpt.run(["q"], Path(tmp, "grok.json"), False, False, site, engines.no_window, "API")
-        saved = Path(tmp, "grok.json").read_text(encoding="utf-8")
-    assert "401" in result["error"] and KEY not in saved and "[clé]" in result["error"], result
+        saved = through_api(tmp, "grok", refuse)
+    assert "401" in saved and KEY not in saved and "[clé]" in saved, saved
+
+    def cut_across(url, headers, body):
+        raise urllib.error.HTTPError(url, 401, "no", {}, io.BytesIO(("x" * 292 + KEY).encode()))
+
+    def header(url, headers, body):
+        raise ValueError("Invalid header value %r" % headers)
+    for send in (cut_across, header):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = through_api(tmp, "grok", send)
+        assert KEY[:6] not in saved, saved
+
+
+def test_nothing_recognised_is_unread():
+    for answer in ({}, [], {"status": "failed"}, {"citations": 3, "steps": [{"type": "google_search_call", "arguments": "x"}]}):
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = json.loads(through_api(tmp, "grok", lambda *a: answer))
+        assert saved["questions"][0]["found_at"] is None, (answer, saved)
+
+
+def test_masked_addresses_stop_the_engine():
+    masked = {"steps": [{"type": "url_citation", "url": "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AB", "title": "exemple.fr"}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        assert "masque" in through_api(tmp, "gemini", lambda *a: masked)
 
 
 def test_redirection_never_carries_the_key():
     assert engines.NoRedirect().redirect_request(None, None, 302, "", {}, "https://ailleurs.example/") is None
 
 
-def test_each_engine_its_way():
-    """Key when stored, browser otherwise, a clear message when neither; one window for both Google engines."""
-    ran, windows = [], []
+def ran(engines_asked, names, read, window_fails=False):
+    """Runs engines.ask with fake sites and APIs; returns (errors, {file: content}, tabs opened)."""
+    tabs, answer = [], ("v", {"queries": [], "read": [{"url": A, "title": ""}], "cited": []}, [])
 
-    def run(questions, path, signed_in, resume, site, opened, mode):
-        with opened(False):
-            ran.append((path.relative_to(tmp).as_posix(), site.name, mode))
-        return {"error": None}
+    def fake_ask(page, question, signed_in, site, desk):
+        yield 0
+        return answer
 
     @contextlib.contextmanager
-    def window(signed_in=False):
-        windows.append(1)
-        yield SimpleNamespace()
+    def window():
+        if window_fails:
+            raise RuntimeError("Chrome introuvable")
+        yield lambda: tabs.append(test_chatgpt.FakePage(clock)) or tabs[-1]
 
-    with tempfile.TemporaryDirectory() as folder:
-        tmp = Path(folder)
-        errors = engines.ask(["q"], tmp, ["chatgpt", "google-apercu", "perplexity", "google-ia", "gemini", "mistral"],
-                             names=lambda: ["perplexity", "gemini"], read=lambda: {"perplexity": "a", "gemini": "b"}, run=run, window=window)
-    assert ran == [("chatgpt.json", "ChatGPT", None), ("moteurs/google-apercu.json", "Google, Aperçu IA", None),
-                   ("moteurs/google-ia.json", "Google, Mode IA", None), ("moteurs/perplexity.json", "Perplexity (API)", "API"),
-                   ("moteurs/gemini.json", "Gemini (API)", "API")], ran
-    assert len(windows) == 2 and "keys.py set mistral" in errors["mistral"], (windows, errors)
+    sites, apis = engines.SITES, engines.api_site
+    engines.SITES = {k: SimpleNamespace(**dict(vars(v), ask=fake_ask)) for k, v in sites.items()}
+    engines.api_site = lambda engine, key: SimpleNamespace(name=engines.APIS[engine][1], ask=fake_ask, retry=None)
+    try:
+        with tempfile.TemporaryDirectory() as tmp, test_chatgpt.Clock() as clock:
+            errors = engines.ask(["q"], Path(tmp), engines_asked, names=lambda: names, read=read, window=window)
+            files = {f.relative_to(tmp).as_posix(): json.loads(f.read_text(encoding="utf-8")) for f in Path(tmp).rglob("*.json")}
+    finally:
+        engines.SITES, engines.api_site = sites, apis
+    return errors, files, tabs
+
+
+def test_each_engine_its_way():
+    """Key when stored, browser otherwise, a clear message when neither; one tab for both Google engines."""
+    errors, files, tabs = ran(["chatgpt", "google-apercu", "perplexity", "google-ia", "gemini", "mistral"],
+                              ["perplexity", "gemini"], lambda: {"perplexity": "a", "gemini": "b"})
+    assert {k: (v["engine"], v["mode"]) for k, v in files.items()} == {
+        "chatgpt.json": ("ChatGPT", "sans compte"), "moteurs/google-apercu.json": ("Google, Aperçu IA", "sans compte"),
+        "moteurs/google-ia.json": ("Google, Mode IA", "sans compte"), "moteurs/perplexity.json": ("Perplexity (API)", "API"),
+        "moteurs/gemini.json": ("Gemini (API)", "API"), "moteurs/mistral.json": ("Mistral (API)", "API")}, files
+    assert len(tabs) == 2 and "keys.py set mistral" in errors["mistral"], (len(tabs), errors)
+    assert [e for e, error in errors.items() if error] == ["mistral"], errors
 
 
 def test_refused_keychain_stops_only_the_apis():
     def refused():
-        raise PermissionError("accès au trousseau refusé")
-    ran = []
-    with tempfile.TemporaryDirectory() as tmp:
-        errors = engines.ask(["q"], Path(tmp), ["gemini", "meta"], names=lambda: ["gemini"], read=refused,
-                             run=lambda *a: (ran.append(a[4].name), {"error": None})[1], window=None)
-    assert ran == ["Meta AI"] and "refusé" in errors["gemini"] and errors["meta"] is None, (ran, errors)
+        raise keys.Damaged("accès au trousseau refusé")
+    errors, files, _ = ran(["gemini", "meta"], ["gemini"], refused)
+    assert "refusé" in errors["gemini"] and errors["meta"] is None, errors
+    assert files["moteurs/gemini.json"]["questions"] == [], files
+
+
+def test_no_chrome_is_written_down():
+    errors, files, _ = ran(["chatgpt", "gemini"], ["gemini"], lambda: {"gemini": "b"}, window_fails=True)
+    assert errors == {"chatgpt": "Chrome introuvable", "gemini": None}, errors
+    assert files["chatgpt.json"]["error"] == "Chrome introuvable", files
 
 
 if __name__ == "__main__":
     failed = 0
     for name, test in [(k, v) for k, v in list(globals().items()) if k.startswith("test_") and callable(v)]:
         try:
-            test()
+            with contextlib.redirect_stdout(io.StringIO()):
+                test()
         except Exception as exc:
             failed += 1
             print("FAIL %s: %r" % (name, exc))

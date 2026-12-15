@@ -441,7 +441,7 @@ def engines(report):
     test, chat = report.get("citation_test") or {}, report.get("chatgpt") or {}
     asked = [(test.get("engine") or "Claude", test, "cited", "sources"),
              (chat.get("engine") or "ChatGPT", chat, "cited_level", "cited")]
-    asked += [(x.get("engine"), x, "cited_level", "cited") for x in report.get("engines") or []]
+    asked += [(x.get("engine") or "Moteur sans nom", x, "cited_level", "cited") for x in report.get("engines") or []]
     for name, run, level, sources in asked:
         answers = {}
         for q in run.get("questions") or []:
@@ -489,6 +489,10 @@ def citation(report):
                     e(name), sum(1 for k in kinds if k), len(kinds), kinds.count("page"), "".join(notes),
                     "".join('<i class="%s"></i>' % k for k in kinds)))
     out += "</div>"
+    silent = [x for x in [report.get("chatgpt") or {}] + (report.get("engines") or []) if x.get("error") and not x.get("questions")]
+    if silent:
+        out += "<p>Moteurs non relevés : %s.</p>" % " ; ".join(
+            "%s (%s)" % (e(x.get("engine") or "moteur sans nom"), e(x["error"])) for x in silent)
     names = [name.partition(" (")[0] for name, _, _ in asked]
     wide, rows, articles = len(asked) > 2, [], ""
     for key in dict.fromkeys(k for _, answers, _ in asked for k in answers):

@@ -6,7 +6,7 @@
 |---|---|---|
 | `chatgpt` (par défaut) | Chrome, sans compte | API OpenAI (`openai`) : donne aussi les recherches lancées |
 | `google-apercu`, `google-ia` (par défaut) | Chrome : l'Aperçu IA des résultats, et le Mode IA | pas d'API |
-| `perplexity` (par défaut) | Chrome, sans compte | API (`perplexity`) |
+| `perplexity` (sur demande) | Chrome : 2 questions sans compte, puis il faut se connecter dans l'onglet | API (`perplexity`) |
 | `duckduckgo`, `meta` (sur demande) | Chrome, sans compte, conditions à accepter | pas d'API |
 | `gemini`, `grok`, `mistral` (sur demande) | impossible : compte obligatoire | API (`gemini`, `xai`, `mistral`) |
 
@@ -17,11 +17,11 @@ Copilot et DeepSeek demandent un compte et ne sont pas pris en charge.
 ## Déroulé
 
 1. `python3 "$G/scripts/engines.py" list` : dit, pour chaque moteur, s'il passe par une clé, par le navigateur, ou s'il lui manque une clé. N'affiche jamais de clé.
-2. Dans le message qui fait valider les questions, proposer les moteurs par défaut, citer les autres, et prévenir : « Une fenêtre Chrome va s'ouvrir. Reste près de l'écran : Google demande un contrôle humain au début, certains sites demandent d'accepter leurs conditions. C'est à toi de le faire, tu as 3 minutes à chaque fois. » Compter environ 1 minute par question et par moteur, 20 secondes pour Google.
+2. Dans le message qui fait valider les questions, proposer les moteurs par défaut, citer les autres, et prévenir : « Une fenêtre Chrome va s'ouvrir, avec un onglet par moteur. Au début, ceux qui ont besoin de toi passent devant, l'un après l'autre : contrôle humain de Google, conditions à accepter. C'est à toi de le faire, tu as 3 minutes à chaque fois. Ensuite ils travaillent seuls, tous en même temps ; si un contrôle revient, son onglet repasse devant et une notification s'affiche. Ne ferme pas la fenêtre. » Compter environ 1 minute par question, quel que soit le nombre de moteurs.
    - Clé enregistrée : dire aussi combien de requêtes payantes partiront (questions × moteurs avec clé), et attendre son accord.
-3. Lancer en arrière-plan, avec un délai maximal de 2 heures : `uv run "$G/scripts/engines.py" ask "$A/questions.txt" --out "$A" --engines chatgpt,google-apercu,google-ia,perplexity`.
-4. Le script dit « <moteur> attend une action » : le répéter tout de suite à l'utilisateur. Ne jamais résoudre un contrôle ni accepter des conditions à sa place.
-5. Code 1 : la dernière ligne de chaque moteur dit pourquoi il s'est arrêté. Avec l'accord de l'utilisateur, relancer une fois la même commande avec `--resume`, qui garde les réponses déjà lues. Ne pas relancer en boucle.
+3. Lancer en arrière-plan, avec un délai maximal de 2 heures : `uv run "$G/scripts/engines.py" ask "$A/questions.txt" --out "$A" --engines chatgpt,google-apercu,google-ia`.
+4. Le script dit « <moteur> attend une action » : le répéter tout de suite à l'utilisateur. Ne jamais résoudre un contrôle, accepter des conditions ni se connecter à sa place, et ne pas relancer dans un nouveau profil pour échapper à la limite d'un site sans compte. Le script ne clique que sur le refus des cookies.
+5. Code 1 : la dernière ligne de chaque moteur dit pourquoi il s'est arrêté. Avec l'accord de l'utilisateur, relancer une fois la même commande avec `--resume`, qui garde les réponses déjà lues. Ne pas relancer en boucle. Un moteur relevé dans le navigateur ne se complète pas par son API, ni l'inverse : le script le dit et ne touche à rien.
 
 `--no-keys` force le navigateur même quand une clé existe.
 
@@ -33,7 +33,7 @@ Une clé ne doit passer ni par Claude, ni par un fichier du projet, ni par une c
 - **Où** : dans le trousseau macOS, en un seul élément que personne ne peut lire sans l'accord de l'utilisateur. À chaque audit avec clé, macOS affiche une fenêtre : mot de passe du Mac, puis « Autoriser » (pas « Toujours autoriser »).
 - **Ce que le modèle voit** : le nom des moteurs qui ont une clé, rien de plus. Ne jamais lancer `keys.py set`, ni lire le trousseau, ni demander la clé.
 - **Si l'utilisateur colle une clé dans la conversation** : ne pas l'utiliser. Lui dire de la révoquer chez le fournisseur, d'en créer une autre, et de l'enregistrer par la commande ci-dessus.
-- Hors macOS : variables d'environnement `OSHO_GEO_OPENAI_KEY`, etc. Les noms habituels (`OPENAI_API_KEY`…) sont ignorés exprès, pour ne pas dépenser sur une clé prévue pour autre chose.
+- Hors macOS : variables d'environnement `OSHO_GEO_OPENAI_KEY`, etc. Moins sûr : toute commande lancée depuis le même shell peut les lire, celles de Claude comprises. Le dire à l'utilisateur. Les noms habituels (`OPENAI_API_KEY`…) sont ignorés exprès, pour ne pas dépenser sur une clé prévue pour autre chose.
 
 ## Conditions d'utilisation
 
@@ -41,7 +41,7 @@ OpenAI interdit d'extraire les réponses par programme ; Google interdit de cont
 
 ## Lecture
 
-- **Google** donne le titre et le site de ses sources, pas leur adresse. `assemble.py` reconnaît une page auditée à son titre ; sinon la source compte pour le site.
+- **Google** donne le titre et le site de ses sources, pas leur adresse. `assemble.py` reconnaît une page auditée à son titre, si une seule page auditée le porte ; sinon la source compte pour le site.
 - « Pas de réponse IA » : Google n'a pas affiché d'Aperçu IA. Ce n'est ni un échec du relevé, ni « non cité » : la question sort du total.
 - « Non relevé » : la réponse n'a pas pu être lue. Elle sort aussi du total.
 

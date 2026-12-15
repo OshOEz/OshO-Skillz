@@ -17,16 +17,21 @@ SECRET = "sk-test-0123456789"
 class Keychain:
     """`security`, in memory. Records every argument list, as other programs would see them."""
     def __init__(self, refuse=False):
-        self.item, self.seen, self.refuse = None, [], refuse
+        self.item, self.seen, self.refuse, self.locked, self.full = None, [], refuse, False, 0
 
     def __call__(self, args, text=None):
         self.seen.append(args)
         done = lambda code, out="": subprocess.CompletedProcess(args, code, out, "")  # noqa: E731
+        if args[0] == "-i" and self.full:
+            self.full -= 1
+            return done(1)
         if args[0] == "-i":
             self.item = (re.search(r'-j "([^"]*)"', text).group(1), re.search(r"-X (\w+)", text).group(1))
             assert '-T ""' in text, "no application may read the item without the user"
             return done(0)
         if args[0] == "delete-generic-password":
+            if self.locked:
+                return done(51)
             self.item = None
             return done(0)
         if not self.item:
@@ -82,6 +87,52 @@ def test_refusal_keeps_the_keys():
     before = chain.item
     code, out, names, _ = call(chain, "set", "openai")
     assert code == 1 and chain.item == before and names == ["gemini"], (code, out)
+
+
+def fails(chain, *argv, **kw):
+    """(message of the failure, keys still there)"""
+    try:
+        code, out, _, _ = call(chain, *argv, **kw)
+        raise AssertionError("must fail: %s %s" % (code, out))
+    except SystemExit as exc:
+        return str(exc), keys.json.loads(bytes.fromhex(chain.item[1])) if chain.item else {}
+
+
+def test_a_failed_change_loses_nothing():
+    chain = Keychain()
+    call(chain, "set", "gemini")
+    message, left = fails(chain, "set", "openai", typed="x" * 2500)
+    assert "trop longues" in message and left == {"gemini": SECRET}, message
+    chain.locked = True
+    for argv in (("remove", "gemini"), ("set", "openai")):
+        message, left = fails(chain, *argv)
+        assert "rien n'a changé" in message and left == {"gemini": SECRET}, (argv, message)
+    chain.locked, chain.full = False, 1
+    message, left = fails(chain, "set", "openai")
+    assert "rien n'a changé" in message and left == {"gemini": SECRET}, message
+    chain.full = 2
+    assert "ressaisir" in fails(chain, "set", "openai")[0]
+
+
+def test_damaged_item():
+    """Never a traceback, never its content; `set` repairs it."""
+    for content in ("[]", "{", '{"gemini": 3}', json.dumps({"gemini": SECRET + "\r"}), json.dumps(SECRET)):
+        chain = Keychain()
+        chain.item = ("gemini", content.encode().hex())
+        platform, sys.platform = sys.platform, "darwin"
+        try:
+            keys.read(chain, {})
+            raise AssertionError(content)
+        except keys.Damaged as exc:
+            assert SECRET not in repr(exc) and SECRET not in str(exc)
+        finally:
+            sys.platform = platform
+        code, out, _, stored = call(chain, "set", "openai", typed="sk-autre")
+        assert code == 0 and stored == {"openai": "sk-autre"} and SECRET not in out, (content, out)
+
+
+def test_variable_with_a_line_end():
+    assert keys.from_environment({"OSHO_GEO_XAI_KEY": "xai-1\r\n", "OSHO_GEO_GEMINI_KEY": "a b"}) == {"xai": "xai-1"}
 
 
 def test_only_our_variables():

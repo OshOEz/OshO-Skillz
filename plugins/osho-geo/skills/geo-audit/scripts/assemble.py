@@ -70,11 +70,12 @@ def cited(sources, audited, domain):
     domain = _host("https://" + domain)
     levels = ["non"]
     for src in sources:
+        located = not (isinstance(src, dict) and src.get("exact") is False)  # else only its site is known
         src = src.get("url") if isinstance(src, dict) else src
         if not isinstance(src, str):  # a source without a URL string cites nothing
             continue
         host = _host(src)
-        if _bare(src) in audited:
+        if located and _bare(src) in audited:
             levels.append("page auditée")
         elif domain and host == domain:
             levels.append("domaine")
@@ -103,10 +104,10 @@ def _located(sources, titles):
     for p in sources:
         if p.get("exact") is False:
             words, cut = _words(p.get("title")), str(p.get("title") or "").rstrip().endswith(("...", "…"))
-            for host, title, url in titles:
-                if host == _host(str(p.get("url"))) and (words == title or cut and len(words) > 15 and title.startswith(words)):
-                    p = dict(p, url=url, exact=True)
-                    break
+            same = {url for host, title, url in titles if words and host == _host(str(p.get("url"))) and (
+                words == title or cut and len(words) > 15 and title.startswith(words))}
+            if len(same) == 1:  # two audited pages with the same title: no telling which
+                p = dict(p, url=same.pop(), exact=True)
         out.append(p)
     return out
 
@@ -130,7 +131,7 @@ def build(audit_dir, editorial):
     if test.get("questions"):
         report["citation_test"] = dict(test, questions=[dict(q, cited=level(q.get("sources")))
                                                         for q in _dicts(test["questions"])])
-    titles = [(_host(p["url"]), _words(title), p["url"]) for p in pages for title in _titles(p["facts"]) if title]
+    titles = [(_host(p["url"]), _words(title), p["url"]) for p in pages for title in _titles(p["facts"]) if _words(title)]
 
     def answers(chat):
         questions = []

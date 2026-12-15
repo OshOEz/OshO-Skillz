@@ -298,7 +298,8 @@ def many():
             {"question": "Quelles aides pour isoler ?", "cited": [], "cited_level": "absent", "read_level": "absent"}]},
         {"engine": "Perplexity (API)", "error": "panne", "questions": [
             {"question": question, "cited": [google], "cited_level": "non", "read_level": "non"},
-            {"question": "Quelles aides pour isoler ?", "cited": [], "cited_level": None, "read_level": None}]}])
+            {"question": "Quelles aides pour isoler ?", "cited": [], "cited_level": None, "read_level": None}]},
+        {"engine": "Meta AI", "error": "onglet fermé", "questions": []}])
 
 
 def test_many_engines_in_a_table():
@@ -308,6 +309,7 @@ def test_many_engines_in_a_table():
     assert heads == ["Question", "Claude", "ChatGPT", "Google, Aperçu IA", "Perplexity"], heads
     row = [r for r in re.findall(r"<tr>.*?</tr>", cit) if "Quelles aides pour isoler" in r][0]
     assert re.findall(r'<span class="cited[^"]*">([^<]*)</span>', row) == ["non cité", "non posée", "pas de réponse IA", "non relevé"], row
+    assert "Moteurs non relevés : Meta AI (onglet fermé)." in cit, cit
     assert "Pas de réponse IA : 1." in cit and "Relevé interrompu." in cit, cit
     assert '<span class="value">1 sur 1</span><span class="label">site cité par Google, Aperçu IA</span>' in out
     assert '<span class="value">0 sur 1</span><span class="label">site cité par Perplexity (API)</span>' in out

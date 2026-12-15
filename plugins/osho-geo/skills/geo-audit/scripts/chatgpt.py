@@ -44,6 +44,8 @@ ANSWER_LIMIT = 180  # seconds for one answer
 SILENT_LIMIT = 60  # seconds before a still page without any search counts as answered
 HUMAN_LIMIT = 180  # seconds left to the user in front of a captcha
 PAUSE = 8  # seconds between two questions
+# A site that stops answering without an account. The user may sign in; no new profile is opened to start again.
+WALL = re.compile(r"(connectez-vous|inscrivez-vous|sign in|sign up|log in) (pour|to) continu", re.I)
 
 READ_KEYS = {"search_result_groups", "searchSources", "search_sources"}
 CITED_KEYS = {"content_references", "references", "componentResults", "citations"}
@@ -180,67 +182,118 @@ class Stop(Exception):
     """The run cannot go on; what was collected is kept."""
 
 
-def announce(site):
-    print("%s attend une action dans la fenêtre Chrome : contrôle humain, ou conditions à accepter" % site.name,
-          file=sys.stderr, flush=True)
+# The functions below that `yield` give back a number of seconds to wait: `drive` runs several of them side by
+# side, one per tab, so that a slow answer or a human check in one tab does not hold the others.
+
+class Desk:
+    """One tab at a time in front of the user: the next one comes when the first is settled."""
+    def __init__(self):
+        self.front = None
+
+    def call(self, page, site):
+        if self.front is None:
+            self.front = page
+            text = "%s attend une action dans la fenêtre Chrome : contrôle humain, ou conditions à accepter" % site.name
+            print(text, file=sys.stderr, flush=True)
+            page.bring_to_front()
+            if sys.platform == "darwin":  # the names come from this file, never from a page
+                subprocess.Popen(["osascript", "-e", 'display notification "%s" with title "Audit GEO"' % text])
+        return self.front is page
+
+    def release(self, page):
+        if self.front is page:
+            self.front = None
 
 
-def wait_gate(page, site):
-    """Terms of use are the user's to accept: the button is left to them, never clicked here."""
+def visible(locator):
+    try:
+        return locator.first.is_visible()
+    except Exception:
+        return False
+
+
+def around(button):
+    """The text a button is about: that of its nearest ancestor that says something."""
+    try:
+        return button.first.evaluate("""e => { let p = e; while (p.parentElement && p.parentElement !== document.body
+            && (p.innerText || '').length < 60) p = p.parentElement; return (p.innerText || '').slice(0, 3000); }""")
+    except Exception:
+        return ""
+
+
+def at_gate(page, site):
+    """Terms of use and sign-in are the user's to settle: their buttons are left to them, never clicked here."""
+    if WALL.search(page.locator("body").inner_text()):
+        return True
     if not site.gate:
-        return
-    button = page.get_by_role("button", name=site.gate).first
-    try:
-        button.wait_for(timeout=4000)
-    except Exception:
-        return
-    announce(site)
-    page.bring_to_front()
-    try:
-        button.wait_for(state="hidden", timeout=HUMAN_LIMIT * 1000)
-    except Exception:
-        raise Stop("conditions d'utilisation non acceptées")
+        return False
+    button = page.get_by_role("button", name=site.gate)
+    return visible(button) and bool(re.search(r"conditions|terms|confidentialit|privacy", around(button), re.I))
 
 
-def wait_box(page, site):
-    """The message box, or Stop: the user solves what the site asks of a human, the script never does."""
-    for limit in (20, HUMAN_LIMIT):
-        try:
-            page.locator(BOX).first.wait_for(timeout=limit * 1000)
-            return
-        except Exception:
+def refuse_cookies(page):
+    """Clicks the refusal of a cookie banner, and only there: refusing something else is the user's choice."""
+    button = page.get_by_role("button", name=re.compile(
+        r"refuser|reject|decline|uniquement n.cessaires|only necessary|nécessaires uniquement", re.I))
+    if visible(button) and re.search(r"cookie", around(button), re.I):
+        button.first.click()
+        return True
+    return False
+
+
+def person(page, site, desk, ready, stuck):
+    """Until `ready()`. After 20 seconds, or at once if `stuck()`, the tab is handed to the user, who solves what
+    the site asks of a human; the script never does."""
+    start, shown = time.time(), None
+    try:
+        while not ready():
             if page.is_closed():
-                raise Stop("fenêtre fermée")
-            if limit == 20:
-                announce(site)
-    raise Stop("champ de question introuvable : contrôle humain, connexion demandée ou page modifiée")
+                raise Stop("onglet fermé")
+            if (stuck() or time.time() - start > 20) and desk.call(page, site):
+                shown = shown or time.time()
+                if time.time() - shown > HUMAN_LIMIT:
+                    raise Stop("sans réponse de l'utilisateur : contrôle humain, conditions ou connexion demandée, "
+                               "ou page modifiée")
+            yield 1
+    finally:
+        desk.release(page)
 
 
-def open_chat(page, site):
-    """New chat, message box ready."""
+def settled(page, site, desk):
+    """The message box is there and nothing is in front of it."""
+    yield from person(page, site, desk, lambda: not at_gate(page, site) and visible(page.locator(BOX)),
+                      lambda: at_gate(page, site))
+
+
+def open_chat(page, site, desk):
+    """New chat in the same tab, message box ready."""
     page.goto(site.home, wait_until="domcontentloaded")
-    wait_gate(page, site)
-    wait_box(page, site)
-    page.wait_for_timeout(3000)  # the consent banner and the sign-in panel come late
-    for name in (re.compile(r"refuser|reject|decline|uniquement n.cessaires|only necessary", re.I), re.compile(r"^(fermer|close)$", re.I)):
-        button = page.get_by_role("button", name=name)
-        if button.count() and button.first.is_visible():
-            button.first.click()
-            page.wait_for_timeout(500)
+    yield from settled(page, site, desk)
+    yield 3  # the consent banner, the terms and the sign-in panel come late
+    if refuse_cookies(page):
+        yield 0.5
+    close = page.get_by_role("button", name=re.compile(r"^(fermer|close)$", re.I))
+    if visible(close):  # the sign-in panel
+        close.first.click()
+        yield 0.5
+    yield from settled(page, site, desk)
 
 
-def wait_answer(page, found):
+def wait_answer(page, found, site, desk):
     """Until the page text has not moved for 8 seconds and `found()`: while it searches, the page is still too.
     Without any search, a still page counts as answered after SILENT_LIMIT."""
+    yield 4
     start, last, still = time.time(), None, 0
-    page.wait_for_timeout(5000)
     while time.time() - start < ANSWER_LIMIT:
+        if at_gate(page, site):  # some ask for their terms only after the first question
+            yield from person(page, site, desk, lambda: not at_gate(page, site), lambda: True)
+            start, still = time.time(), 0
         text = page.locator("body").inner_text()
         still = still + 2 if text == last else 0
         last = text
         if still >= 8 and (time.time() - start >= SILENT_LIMIT or found()):
             return
-        page.wait_for_timeout(2000)
+        yield 2
 
 
 def bodies(finished):
@@ -258,9 +311,9 @@ def bodies(finished):
     return out
 
 
-def ask(page, question, signed_in, site):
-    """(address, search, bodies) for one question, in a new chat."""
-    open_chat(page, site)
+def ask(page, question, signed_in, site, desk):
+    """Returns (address, search, bodies) for one question, in a new chat."""
+    yield from open_chat(page, site, desk)
     finished = []
 
     def keep(request):
@@ -271,21 +324,20 @@ def ask(page, question, signed_in, site):
     try:
         page.locator(BOX).first.click()
         page.keyboard.insert_text(question)
-        page.wait_for_timeout(500)
-        page.keyboard.press("Enter")
-        wait_gate(page, site)  # some ask for their terms only now
-        wait_answer(page, lambda: best(bodies(list(finished)), site.parse)[0])
+        yield 0.5
+        page.locator(BOX).first.press("Enter")  # in the box, wherever the focus has gone meanwhile
+        yield from wait_answer(page, lambda: best(bodies(list(finished)), site.parse)[0], site, desk)
         seen = bodies(list(finished))
         if signed_in:  # the saved conversation, queries included, only comes on a reload
             finished.clear()
             page.reload(wait_until="domcontentloaded")
-            page.wait_for_timeout(8000)
+            yield 8
             seen += bodies(list(finished))
     finally:
         page.remove_listener("requestfinished", keep)
     where, found = best(seen, site.parse)
     if not where:
-        wait_box(page, site)  # a captcha may have come after the question
+        yield from settled(page, site, desk)  # a captcha may have come after the question
     return where, found, seen
 
 
@@ -303,7 +355,7 @@ CHATGPT = SimpleNamespace(name="ChatGPT", home=HOME, parse=parse, gate=None, ask
 
 @contextmanager
 def window(signed_in=False):
-    """A page in a visible Chrome: a fresh temporary profile, or the signed-in one."""
+    """A visible Chrome: a fresh temporary profile, or the signed-in one. Gives the function that opens a tab."""
     if sys.platform == "darwin":  # a sleeping Mac freezes the run; ends with this process
         subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
     from playwright.sync_api import sync_playwright
@@ -313,8 +365,9 @@ def window(signed_in=False):
         if signed_in:  # the sign-in was made in plain Chrome, with the real keychain
             options["ignore_default_args"] = ["--use-mock-keychain"]
         context = p.chromium.launch_persistent_context(str(PROFILE) if signed_in else tmp, **options)
+        blank = list(context.pages)
         try:
-            yield context.pages[0] if context.pages else context.new_page()
+            yield lambda: blank.pop() if blank else context.new_page()
         finally:
             try:
                 context.close()
@@ -322,8 +375,29 @@ def window(signed_in=False):
                 pass
 
 
-def run(questions, out, signed_in, resume=False, site=CHATGPT, opened=window, mode=None):
-    """Asks every question to `site` and writes `out` after each one. `opened(signed_in)` gives the page."""
+def drive(tasks, pages=()):
+    """Runs the generators side by side until all are done. Waiting goes through a live tab, which keeps the
+    events of all of them coming."""
+    due = {task: 0.0 for task in tasks}
+    while due:
+        task = min(due, key=due.get)
+        wait = due[task] - time.time()
+        if wait > 0:
+            alive = next((p for p in pages if not p.is_closed()), None)
+            try:
+                alive.wait_for_timeout(wait * 1000) if alive else time.sleep(wait)
+            except Exception:  # that tab was closed meanwhile
+                time.sleep(0.2)
+            continue
+        try:
+            due[task] = time.time() + next(task)
+        except StopIteration:
+            del due[task]
+
+
+def collect(page, questions, out, site, desk, signed_in=False, resume=False, mode=None, failed=None):
+    """Asks every question to `site` in the tab `page` and writes `out` after each one. Never raises: the reason
+    of a stop goes into "error". `failed`: the reason why nothing can be asked at all."""
     result = {"engine": site.name, "mode": mode or ("connecté" if signed_in else "sans compte"),
               "observed_at": date.today().isoformat(), "asked": len(questions), "questions": [],
               "error": "relevé non terminé"}
@@ -332,33 +406,41 @@ def run(questions, out, signed_in, resume=False, site=CHATGPT, opened=window, mo
         out.write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
 
     kept = already_read(out, result["mode"]) if resume else {}
+    other = next((m for m in ("sans compte", "connecté", "API") if resume and m != result["mode"] and already_read(out, m)), None)
+    if other:  # never erase answers the user asked to keep
+        old = json.loads(out.read_text(encoding="utf-8"))
+        result.update(old, error="déjà relevé en mode « %s » : relancer sans --resume pour tout reprendre en mode « %s »" % (
+            other, result["mode"]))
+        save()
+        print("%s : %s" % (site.name, result["error"]), flush=True)
+        return
     result["questions"] = [kept[q] for q in questions if q in kept]
     save()  # an earlier run must not pass for this one
     try:
-        if len(kept) < len(questions):
-            with opened(signed_in) as page:
-                ask_all(page, questions, signed_in, result, save, out, kept, site)
+        if failed:
+            raise Stop(failed)
+        yield from ask_all(page, questions, signed_in, result, save, out, kept, site, desk)
         result["error"] = None
     except Exception as exc:
         result["error"] = (str(exc).splitlines() or [type(exc).__name__])[0][:300]
     save()
-    return result
+    print("%s : %s" % (site.name, result["error"] or "complet"), flush=True)
 
 
-def ask_all(page, questions, signed_in, result, save, out, kept=(), site=CHATGPT):
+def ask_all(page, questions, signed_in, result, save, out, kept, site, desk):
     records = dict(kept)
     unread = 0  # in a row
     for i, question in enumerate(questions, 1):
         if question in kept:
             continue
         if len(records) > len(kept):
-            page.wait_for_timeout(PAUSE * 1000)
+            yield PAUSE
         forced = False
-        where, found, seen = site.ask(page, question, signed_in, site)
+        where, found, seen = yield from site.ask(page, question, signed_in, site, desk)
         if not found["read"] and site.retry:  # answered from memory, or unread: ask once more, for a web search
             forced = True
-            page.wait_for_timeout(PAUSE * 1000)
-            where, found, seen = site.ask(page, question + site.retry, signed_in, site)
+            yield PAUSE
+            where, found, seen = yield from site.ask(page, question + site.retry, signed_in, site, desk)
         records[question] = dict(question=question, forced=forced, found_at=where, **found)
         result["questions"] = [records[q] for q in questions if q in records]
         save()
@@ -370,6 +452,20 @@ def ask_all(page, questions, signed_in, result, save, out, kept=(), site=CHATGPT
             (out.parent / (out.stem + "-inconnu.txt")).write_text("\n\n".join(lines) + "\n", encoding="utf-8")
         if unread == 2:
             raise Stop("deux questions de suite sans réponse lisible : limite atteinte, ou format changé")
+
+
+def run(questions, out, signed_in, resume=False):
+    """ChatGPT alone, in its own window. Returns the reason of a stop, or None."""
+    started = False
+    try:
+        with window(signed_in) as tab:
+            page, started = tab(), True
+            drive([collect(page, questions, out, CHATGPT, Desk(), signed_in, resume)], [page])
+    except Exception as exc:
+        if started:
+            raise
+        drive([collect(None, questions, out, CHATGPT, Desk(), signed_in, resume, failed=str(exc).splitlines()[0][:300])])
+    return json.loads(out.read_text(encoding="utf-8"))["error"]
 
 
 def login():
@@ -402,11 +498,7 @@ def main(argv=None):
         p.error("no question in %s" % args.questions)
     if args.signed_in and not PROFILE.exists():
         p.error("no signed-in profile: run `chatgpt.py login` first")
-    result = run(questions, Path(args.out), args.signed_in, args.resume)
-    if result["error"]:
-        print("arrêt : %s" % result["error"], file=sys.stderr)
-        return 1
-    return 0
+    return 1 if run(questions, Path(args.out), args.signed_in, args.resume) else 0
 
 
 if __name__ == "__main__":
