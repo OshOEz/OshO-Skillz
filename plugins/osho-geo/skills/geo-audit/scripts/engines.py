@@ -11,7 +11,8 @@ Usage:
       -> <audit-dir>/chatgpt.json for ChatGPT, <audit-dir>/moteurs/<engine>.json for the others;
          <audit-dir>/a-toi.json while a tab waits for the user
 
-In one visible Chrome window, a tab per site, all at work together, without an account: chatgpt, google-apercu, google-ia, perplexity, duckduckgo, meta.
+Without an account, in a visible Chrome: chatgpt and perplexity each open a fresh private window per question,
+closed between questions, one at a time; google-apercu, google-ia, duckduckgo and meta share one window, a tab each, all at work together.
 With an API key (see keys.py), through the official API: chatgpt, gemini, grok, perplexity, mistral; without its own
 key, through OpenRouter's key: chatgpt, gemini, grok, perplexity. ChatGPT, open without an account, stays in the
 browser even with a key, unless --api names it; Perplexity uses a key when there is one. --no-keys: browser only.
@@ -207,15 +208,17 @@ def ask_google(page, question, signed_in, site, desk):
     return None, dict(EMPTY), []
 
 
-def _site(name, home, parse=None, gate=None, ask=chatgpt.ask, retry=None):
-    return SimpleNamespace(name=name, home=home, parse=parse, gate=gate and re.compile(gate, re.I), ask=ask, retry=retry)
+def _site(name, home, parse=None, gate=None, ask=chatgpt.ask, retry=None, fresh=False):
+    return SimpleNamespace(name=name, home=home, parse=parse, gate=gate and re.compile(gate, re.I), ask=ask,
+                           retry=retry, fresh=fresh)
 
 
 SITES = {
     "chatgpt": chatgpt.CHATGPT,
     "google-apercu": _site("Google, Aperçu IA", "", ask=ask_google),
     "google-ia": _site("Google, Mode IA", "&udm=50", ask=ask_google),
-    "perplexity": _site("Perplexity", "https://www.perplexity.ai/", read_perplexity, retry=chatgpt.CHATGPT.retry),
+    "perplexity": _site("Perplexity", "https://www.perplexity.ai/", read_perplexity, retry=chatgpt.CHATGPT.retry,
+                        fresh=True),  # a new private window per question, past its 2-3 question limit without an account
     "duckduckgo": _site("DuckDuckGo (Duck.ai)", "https://duck.ai/", read_duckduckgo, r"^continuer$|^continue$",
                         retry=chatgpt.CHATGPT.retry),
     "meta": _site("Meta AI", "https://www.meta.ai/", read_meta, r"^continuer$|^continue$", retry=chatgpt.CHATGPT.retry),
@@ -372,9 +375,15 @@ def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, 
         for engine in same:
             yield from task(engine, page)
 
-    if sites:
-        google = [e for e in sites if e.startswith("google-")]  # one tab for both, so that one check is enough
-        groups = ([google] if google else []) + [[e] for e in sites if e not in google]
+    fresh = [e for e in sites if getattr(SITES[e], "fresh", False)]
+    for engine in fresh:  # a new private window per question, closed between; one at a time, never beside another Chrome
+        tabs = []
+        chatgpt.drive([chatgpt.collect(None, questions, paths[engine], SITES[engine], desk, resume=resume,
+                                       errors=errors, window=window, pages=tabs)], tabs)
+    shared = [e for e in sites if e not in fresh]
+    if shared:
+        google = [e for e in shared if e.startswith("google-")]  # one tab for both, so that one check is enough
+        groups = ([google] if google else []) + [[e] for e in shared if e not in google]
         started = False
         try:
             with window() as tab:
@@ -385,7 +394,7 @@ def ask(questions, out, engines, resume=False, use_keys=True, names=keys.names, 
             if started:
                 raise
             print(str(exc).splitlines()[0][:300], file=sys.stderr)
-            chatgpt.drive([task(e, failed=chatgpt.NO_CHROME) for e in sites])
+            chatgpt.drive([task(e, failed=chatgpt.NO_CHROME) for e in shared])
     return {e: errors.get(paths[e], "relevé non terminé") for e in engines}
 
 
