@@ -4,9 +4,9 @@
 
 | Moteur | Sans clé | Avec une clé |
 |---|---|---|
-| `chatgpt` (par défaut) | Chrome : une fenêtre privée neuve par question, fermée entre chaque | gardé dans Chrome ; API seulement avec `--api chatgpt` (`openai`, ou `openrouter`) |
-| `google-apercu`, `google-ia` (par défaut) | Chrome : l'Aperçu IA des résultats, et le Mode IA, dans une fenêtre partagée | pas d'API |
-| `perplexity` (sur demande) | Chrome : une fenêtre privée neuve par question, fermée entre chaque, pour passer sa limite de 2-3 questions sans compte | API (`perplexity`, ou `openrouter`) |
+| `chatgpt` (par défaut) | Chrome, sans compte | gardé dans Chrome ; API seulement avec `--api chatgpt` (`openai`, ou `openrouter`) |
+| `google-apercu`, `google-ia` (par défaut) | Chrome : l'Aperçu IA des résultats, et le Mode IA | pas d'API |
+| `perplexity` (sur demande) | Chrome : 2 ou 3 questions sans compte, puis il faut se connecter dans l'onglet. **Peu fiable** : le 16 décembre 2026, aucune réponse lue en quatre passages, même connecté ; le dire avant de le lancer | API (`perplexity`, ou `openrouter`) |
 | `duckduckgo`, `meta` (sur demande) | Chrome, sans compte, conditions à accepter ; Meta demande un compte après une vingtaine de questions dans la journée | pas d'API |
 | `gemini`, `grok` (sur demande) | impossible : compte obligatoire | API (`gemini`, `xai`, ou `openrouter`) |
 | `mistral` (sur demande) | impossible : compte obligatoire | API (`mistral` seulement) |
@@ -17,17 +17,15 @@ Les API, OpenRouter compris, sont **non testées** à ce jour avec une vraie cl�
 
 Copilot et DeepSeek demandent un compte et ne sont pas pris en charge.
 
-**ChatGPT et Perplexity** ne gardent pas une fenêtre ouverte pour toutes les questions comme les autres : pour chaque question, le script ouvre une fenêtre de navigation privée neuve (profil vierge, sans compte), pose la question, relève le JSON de la réponse, puis referme la fenêtre avant de recommencer sur la question suivante. Chaque question part donc d'une session propre — ce qui, pour Perplexity, passe sa limite de 2-3 questions sans compte. Ils posent leurs questions une par une, l'un après l'autre, jamais en même temps qu'un autre Chrome. Les autres moteurs (Google, DuckDuckGo, Meta) partagent une fenêtre, un onglet chacun, tous en même temps.
-
 ## Déroulé
 
 1. `python3 "$G/scripts/engines.py" list` : dit, pour chaque moteur, s'il passe par le navigateur ou par une clé (laquelle), ou s'il lui manque une clé. N'affiche jamais de clé.
-2. Avant chaque lancement, dans le message qui fait valider les questions (ou seul, si elles le sont déjà), proposer les moteurs par défaut, citer les autres, et prévenir : « Des fenêtres Chrome vont s'ouvrir. ChatGPT et Perplexity ouvrent une fenêtre de navigation privée neuve à chaque question, qu'ils referment dès la réponse lue, l'un après l'autre. Les autres moteurs (Google, etc.) partagent une fenêtre, un onglet chacun, tous en même temps. Au début, ceux qui ont besoin de toi passent devant, l'un après l'autre : contrôle humain de Google, conditions à accepter. C'est à toi de le faire, tu as 3 minutes à chaque fois. Si un contrôle revient, son onglet repasse devant et une notification s'affiche. Ne ferme pas les fenêtres. » Compter environ 1 à 2 minutes par question : ChatGPT et Perplexity passent leurs questions une par une, les autres en parallèle.
+2. Avant chaque lancement, dans le message qui fait valider les questions (ou seul, si elles le sont déjà), proposer les moteurs par défaut, citer les autres, et prévenir : « Une fenêtre Chrome va s'ouvrir, avec un onglet par moteur. Au début, ceux qui ont besoin de toi passent devant, l'un après l'autre : contrôle humain de Google, conditions à accepter. C'est à toi de le faire, tu as 3 minutes à chaque fois. Ensuite ils travaillent seuls, tous en même temps ; si un contrôle revient, son onglet repasse devant et une notification s'affiche. Ne ferme pas la fenêtre. » Compter environ 1 minute par question, quel que soit le nombre de moteurs.
    - Clé enregistrée : dire aussi combien de requêtes payantes partiront : questions à poser × moteurs passant par une clé, et jusqu'à deux fois ce nombre, car une question sans source est reposée une fois.
    - Attendre son accord, avec ou sans clé.
 3. Lancer en arrière-plan, avec un délai maximal de 2 heures : `uv run "$G/scripts/engines.py" ask "$A/questions.txt" --out "$A" --engines chatgpt,google-apercu,google-ia`.
-4. Le script dit « <moteur> attend une action », et `$A/a-toi.json` existe tant que l'onglet attend (le tableau de bord l'affiche) : le répéter tout de suite à l'utilisateur. Ne jamais résoudre un contrôle, accepter des conditions ni se connecter à sa place. Le script ne clique que sur le refus des cookies et sur le « Fermer » d'un panneau qui ne parle d'aucune condition.
-5. Code 1 : la dernière ligne de chaque moteur dit pourquoi il s'est arrêté. Avec l'accord de l'utilisateur, relancer la même commande avec `--resume`, qui garde les réponses déjà lues. Un moteur relevé dans un mode (navigateur, API, OpenRouter) ne se complète pas dans un autre : le script le dit et laisse les réponses telles quelles.
+4. Le script dit « <moteur> attend une action », et `$A/a-toi.json` existe tant que l'onglet attend (le tableau de bord l'affiche) : le répéter tout de suite à l'utilisateur. Ne jamais résoudre un contrôle, accepter des conditions ni se connecter à sa place, et ne pas relancer dans un nouveau profil pour échapper à la limite d'un site sans compte. Le script ne clique que sur le refus des cookies et sur le « Fermer » d'un panneau qui ne parle d'aucune condition.
+5. Code 1 : la dernière ligne de chaque moteur dit pourquoi il s'est arrêté. Avec l'accord de l'utilisateur, relancer une fois la même commande avec `--resume`, qui garde les réponses déjà lues. Ne pas relancer en boucle. Un moteur relevé dans un mode (navigateur, API, OpenRouter) ne se complète pas dans un autre : le script le dit et laisse les réponses telles quelles.
 
 `--no-keys` force le navigateur même quand une clé existe. `--api chatgpt` force l'API d'un moteur nommé.
 

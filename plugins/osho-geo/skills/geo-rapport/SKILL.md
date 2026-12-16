@@ -41,13 +41,9 @@ Les règles de `references/constats.md` valent aussi pour `summary` et `actions`
 
 ## 3. Rendre
 
-`python3 "$G/scripts/render.py" "$A/report.json" --out "$A" --pdf` → `$A/rapport.html` (le livrable : correctifs visibles, preuves et code à déplier, bouton « Télécharger le PDF ») et `$A/rapport.pdf` (preuves dépliées, sans le code ni les preuves des constats faibles). Les deux fichiers restent côte à côte : le bouton ouvre `rapport.pdf`. Sans Chrome, le script le dit en une ligne et ne fait que le HTML, sans bouton : dire à l'utilisateur d'imprimer `rapport.html` en PDF depuis son navigateur.
+`python3 "$G/scripts/render.py" "$A/report.json" --out "$A" --pdf` → `$A/rapport.html` (le livrable : correctifs visibles, preuves et code à déplier, bouton « Télécharger le PDF ») et `$A/rapport.pdf` (preuves dépliées, sans le code ni les preuves des constats faibles). Les deux fichiers restent côte à côte : le bouton ouvre `rapport.pdf`. La couverture montre le logo du site audité (`$A/logo.*`, relevé par `collect.py domain`), ou seulement son nom s'il n'en a pas ; il n'y a qu'un thème, rien à demander. Sans Chrome, le script le dit en une ligne et ne fait que le HTML, sans bouton : dire à l'utilisateur d'imprimer `rapport.html` en PDF depuis son navigateur.
 
-## 4. Habillage
-
-Seulement si `~/.osho-geo/habillage/habiller.py` existe (une mise en forme installée par l'utilisateur, hors de ce plugin). La réponse peut venir en argument de `osho-geo:geo-audit` ; sinon demander une fois : « Une mise en forme personnalisée du rapport est installée. Je l'applique, et c'est elle que je publie ? » Oui : `python3 ~/.osho-geo/habillage/habiller.py "$A" "$G/scripts"`. Le script affiche les chemins du `rapport.html` et du `rapport.pdf` qu'il écrit dans un sous-dossier de `$A` : ce sont eux que l'étape 5 publie et que la réponse donne, à côté des fichiers de l'étape 3. Code différent de 0 : le dire en une ligne et garder ceux de l'étape 3.
-
-## 5. Publier
+## 4. Publier
 
 En artefact privé si la session offre un outil de publication :
 
@@ -56,6 +52,6 @@ En artefact privé si la session offre un outil de publication :
 - Ne jamais republier sur un artefact déjà partagé ou public sans l'accord de l'utilisateur.
 - Sans outil : le rapport reste en local, le dire.
 
-## 6. Répondre
+## 5. Répondre
 
 5 lignes au plus : la note globale (ou « non attribuée »), les 3 premières actions, le chemin de `rapport.html`, celui de `rapport.pdf`, le lien de l'artefact s'il existe. Si `$A/limites.txt` contient la ligne « Sans validation » : redire aussi les conditions d'OpenAI et de Google (`references/moteurs.md`).
