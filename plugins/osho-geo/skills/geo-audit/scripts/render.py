@@ -317,6 +317,16 @@ def robots(report):
         state = "un fichier llms.txt est publié" if llms["present"] else "aucun fichier llms.txt n'est publié"
         out += ("<p><strong>Information</strong> : %s. Ce fichier n'a pas d'effet établi sur les moteurs de "
                 "réponse : c'est une information, pas un défaut.</p>" % state)
+    search = facts.get("agent_search") or {}
+    # Only for a site already on Cloudflare: never push a change of host for an unproven option.
+    if search.get("present"):
+        out += ("<p><strong>Information</strong> : la recherche pour agents IA de Cloudflare (Search for Agents) "
+                "est active. Son effet sur les moteurs de réponse n'est pas mesuré.</p>")
+    elif search.get("cloudflare"):
+        out += ("<p><strong>Information</strong> : le site passe par Cloudflare, qui propose d'activer d'un clic une "
+                "recherche pour agents IA (Search for Agents, en bêta). Son effet sur les moteurs de réponse n'est "
+                "pas mesuré et les requêtes sont facturées au propriétaire du site : c'est une option, pas un "
+                "défaut.</p>")
     return out
 
 

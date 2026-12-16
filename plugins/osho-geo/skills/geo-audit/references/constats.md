@@ -35,6 +35,7 @@ Ces règles corrigent les erreurs connues des dépôts sources ; elles priment s
 4. **Aucun chiffre d'étude, aucun gain chiffré** : pas de « +40 % de citations », pas de nom d'étude, pas de montant en euros ou en dollars, pas de bande de longueur attribuée à une recherche. Un correctif dit ce qu'il faut faire et pourquoi en une phrase, sans promettre de résultat.
 5. **Rendu JS** : `ssr.hint` vaut `client` quand le contenu manque du HTML servi. C'est un indice : le dire ainsi dans la preuve.
 6. **Citabilité** (`citability` de `page.json`) : un indicateur heuristique par passage, à part de la note. Il peut illustrer un constat, jamais en être la seule preuve.
+7. **Search for Agents** (`agent_search` de `domain.json`, la recherche pour agents IA de Cloudflare) : comme llms.txt, une information, jamais un constat ni une action du plan. Le rapport la mentionne seulement si le site passe déjà par Cloudflare (`cloudflare`) ou si elle est active ; ne jamais conseiller de changer d'hébergeur pour l'avoir, ni promettre de citation : aucun effet mesuré, et les requêtes sont facturées au propriétaire du site.
 
 ## Modèles JSON-LD pour `fix_code`
 
