@@ -235,6 +235,22 @@ def score_remark(page):
     return ""
 
 
+def verdict(report):
+    """Who cites the site, the engine that does it most first; nothing when no answer could be read."""
+    said = [(engine, counted(answers)) for engine, answers, _ in engines(report)]
+    rows = [(engine, sum(level != "non" for level in levels), len(levels)) for engine, levels in said if levels]
+    if not rows:
+        return ""
+    cited, total = sum(r[1] for r in rows), sum(r[2] for r in rows)
+    brand = e(report.get("brand")) or "le site"
+    title = ("%d réponse%s d'IA sur %d cite%s %s" % (cited, "s" if cited > 1 else "", total, "nt" if cited > 1 else "", brand)
+             if cited else "Aucune réponse d'IA ne cite %s, sur %d" % (brand, total))
+    rows.sort(key=lambda r: (-r[1] / r[2], -r[1]))
+    return '<div class="verdict"><h2>%s</h2><div class="bars">%s</div></div>' % (title, "".join(
+        '<div><span>%s</span><i style="--v:%d%%"></i><b>%d sur %d</b></div>' % (e(engine), round(100 * n / of), n, of)
+        for engine, n, of in rows))
+
+
 def cover(report, pdf=False):
     g = (report.get("global") or {}).get("score")
     badge = ('<span class="score-number">%d</span><span class="score-denom">/100</span>'
@@ -250,11 +266,6 @@ def cover(report, pdf=False):
     bots = ((report.get("domain_facts") or {}).get("robots") or {}).get("bots") or []
     if bots:
         meta.append(("robots IA autorisés", "%d sur %d" % (sum(1 for b in bots if b.get("allowed")), len(bots))))
-    for engine, answers, _ in engines(report):
-        levels = counted(answers)
-        if levels:
-            meta.append(("site cité par %s" % e(engine), "%d sur %d" % (
-                sum(1 for level in levels if level != "non"), len(levels))))
     items = "".join('<div class="cover-meta-item"><span class="value">%s</span><span class="label">%s</span></div>'
                     % (value, label) for label, value in meta if value)
     day = " · %s" % french_date(report["date"]) if report.get("date") else ""
@@ -262,9 +273,9 @@ def cover(report, pdf=False):
     button = ('<p class="cover-tools"><a id="pdf" class="button" href="rapport.pdf" download="audit-geo-%s.pdf">'
               'Télécharger le PDF</a> <span role="status"></span></p>' % name) if pdf else ""
     return ('<header id="cover-section"><h1>%s</h1><p class="cover-domain">Audit de visibilité dans les moteurs de '
-            'réponse IA (GEO) · %s%s</p>%s<div class="cover-main%s"><div class="geo-score-badge">%s</div>%s</div>'
+            'réponse IA (GEO) · %s%s</p>%s%s<div class="cover-main%s"><div class="geo-score-badge">%s</div>%s</div>'
             '<div class="cover-meta-grid">%s</div></header>'
-            % (e(report.get("brand")) or "Rapport d'audit GEO", e(report.get("domain")), day, button,
+            % (e(report.get("brand")) or "Rapport d'audit GEO", e(report.get("domain")), day, button, verdict(report),
                "" if chart else " alone", badge, chart, items))
 
 

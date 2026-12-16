@@ -59,6 +59,11 @@ em { color: var(--soft); }
 .cover-meta-item .value { display: block; font-size: 26px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; }
 .cover-meta-item .label { color: var(--lime); font-size: 14px; }
 
+/* Verdict: one row per engine, the one that cites most first */
+.verdict { margin-top: clamp(28px, 4vw, 48px); max-width: 860px; }
+.verdict .bars { gap: 10px; }
+.verdict .bars > div { grid-template-columns: minmax(0, 13em) minmax(0, 1fr) 5.2em; }
+
 /* Bars: one row per dimension */
 .bars { --track: var(--line); --low: var(--coral); display: grid; gap: 12px; }
 .bars > div { display: grid; grid-template-columns: minmax(0, 11.5em) minmax(0, 1fr) 2.2em; gap: 12px; align-items: center; line-height: 1.2; }
@@ -206,6 +211,9 @@ pre { font: 13.5px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   h2 { font-size: 20pt; }
   h2, h3, h4, summary { break-after: avoid; }
   .score-number { font-size: 105pt; }
+  .verdict { margin-top: 7mm; max-width: none; }
+  .verdict h2 { margin-bottom: 4mm; }
+  .verdict .bars { gap: 1.6mm; }
   .cover-meta-grid { grid-template-columns: none; grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(23mm, 1fr)); gap: 4mm; }
   .cover-meta-item .label { font-size: 8pt; }
   .cols { columns: auto; }

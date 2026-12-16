@@ -152,6 +152,84 @@ def test_rerun_ignores_the_old_report():
         assert s["score"] == 60 and s["steps"]["rapport"] == "en cours" and not s["report"]["html"], s
 
 
+OURS, OTHER = [{"url": "https://exemple.fr/prix", "title": "Prix"}], [{"url": "https://autre.example/", "title": "Autre"}]
+
+
+def answered(name, cited, error="relevé non terminé", asked=3):
+    """An engine's file with one answer per item of `cited` (its sources; None: an answer that could not be read)."""
+    data = engine(name, ["question %d" % i for i in range(len(cited))], error, asked)
+    for q, sources in zip(data["questions"], cited):
+        q["cited"] = sources or []
+    return data
+
+
+def test_live_score_and_citations():
+    """Before the report, the figures are the ones assemble.py will put in it."""
+    with tempfile.TemporaryDirectory() as tmp:
+        a = midway(tmp)
+        write(a / "domain.json", {"domain": "exemple.fr"})
+        write(a / "chatgpt.json", answered("ChatGPT", [OURS, OTHER, None]))
+        write(a / "claude.json", [{"question": "un", "sources": ["https://www.exemple.fr/"]}, {"question": "deux", "sources": []}])
+        s = suivi.state(a)
+        assert s["score"] is None and s["mean"] == {"score": 62, "pages": 1}, s["mean"]
+        chat, claude = s["engines"]
+        assert [m["level"] for m in chat["marks"]] == ["cité", "non cité", "non relevé"], chat["marks"]
+        assert (chat["cited"], chat["judged"]) == (1, 2) and chat["marks"][0]["question"] == "question 0"
+        assert [m["level"] for m in claude["marks"]] == ["cité", "non cité"] and claude["cited"] == 1
+
+
+def test_domain_from_the_folder_name():
+    with tempfile.TemporaryDirectory() as tmp:
+        a = midway(Path(tmp, "audit-exemple.fr-2026-12-08"))
+        write(a / "chatgpt.json", answered("ChatGPT", [OURS]))
+        assert suivi.state(a)["engines"][0]["cited"] == 1
+
+
+def texts(events):
+    return [e["text"] for e in events]
+
+
+def test_stream_follows_the_files():
+    with tempfile.TemporaryDirectory() as tmp:
+        a = midway(tmp)
+        write(a / "domain.json", {"domain": "exemple.fr"})
+        write(a / "chatgpt.json", answered("ChatGPT", [OURS, OTHER]))
+        journal = suivi.Journal()
+        first = journal.add(suivi.state(a))
+        assert "ChatGPT : 2 réponses relevées, 1 cite le site" in texts(first), texts(first)  # no time per question: one line
+        assert "Page notée 62/100, 1 constat critique, 1 élevé" in texts(first), texts(first)
+        assert sum(t == "Page lue" for t in texts(first)) == 2
+        assert "Question principale sans réponse" in texts(first) and "Aucun résumé en tête de page" not in texts(first)
+        assert all(x["at"] >= y["at"] for x, y in zip(first, first[1:])), "latest first"
+        assert journal.add(suivi.state(a)) == first, "nothing new, nothing added"
+        write(a / "chatgpt.json", '{"engine": "Chat')  # read while it is written
+        assert journal.add(suivi.state(a)) == first
+        write(a / "chatgpt.json", answered("ChatGPT", [OURS, OTHER, OURS], None))
+        os.utime(a / "chatgpt.json", (time.time() + 5,) * 2)
+        now = journal.add(suivi.state(a))
+        assert len(now) == len(first) + 1 and now[0]["text"] == "ChatGPT cite le site" and now[0]["ref"] == "question 2", now[0]
+
+
+def test_stream_of_a_finished_audit():
+    with tempfile.TemporaryDirectory() as tmp:
+        events = suivi.Journal().add(suivi.state(finished(tmp)))
+        assert events[0]["text"] == "Rapport prêt, en HTML et en PDF", texts(events)
+        assert len(texts(events)) == len(set((e["text"], e["ref"]) for e in events)) < 12, texts(events)
+
+
+def test_skin_is_added_when_installed():
+    before = suivi.SKIN
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            suivi.SKIN = Path(tmp, "suivi.css")
+            assert suivi.page() == suivi.PAGE.read_bytes()
+            write(suivi.SKIN, ":root { --accent: #123456; }")
+            body = suivi.page().decode("utf-8")
+            assert body.index("--accent: #123456") > body.index("</style>") and body.index("--accent: #123456") < body.index("</head>")
+        finally:
+            suivi.SKIN = before
+
+
 def test_waiting_engine_is_not_interrupted():
     """With --resume, an engine waits for its tab while another one is at work."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -256,7 +334,7 @@ def test_odd_types_never_raise():
                     write(a / "report.json", files["report.json"] if name != "report.json" else (a / name).read_text())
                     try:
                         s = suivi.state(a)
-                        json.dumps(s, allow_nan=False)
+                        json.dumps([s, suivi.Journal().add(s)], allow_nan=False)
                         texts = [s["site"]] + [p[k] for p in s["pages"] for k in ("url", "type")] + \
                             [e[k] for e in s["engines"] for k in ("name", "mode", "error")] + [f["title"] for f in s["findings"]]
                         assert all(t is None or isinstance(t, str) for t in texts), texts
@@ -313,9 +391,14 @@ def test_server_routes():
         status, headers, body = get(base + "/")
         assert status == 200 and b"<!DOCTYPE html>" in body and headers["Cache-Control"] == "no-store"
         status, _, body = get(base + "/etat.json?t=1")
-        assert status == 200 and json.loads(body)["site"] == "Atelier Exemple"
+        assert status == 200 and json.loads(body)["site"] == "Atelier Exemple" and json.loads(body)["events"]
         assert get(base + "/rapport.html")[2].endswith(b"rapport</p>")
         assert get(base + "/rapport.pdf")[0] == 404  # not made yet
+        assert get(base + "/logo")[0] == 404 and not json.loads(body)["logo"]
+        write(a / "logo.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>")
+        status, headers, _ = get(base + "/logo")
+        assert (status, headers["Content-Type"]) == (200, "image/svg+xml") and "sandbox" in headers["Content-Security-Policy"]
+        assert json.loads(get(base + "/etat.json")[2])["logo"] is True
         for path in ("/urls.txt", "/../brand.txt", "/%2e%2e/brand.txt", "/pages/a/page.json"):
             assert get(base + path)[0] == 404, path
         assert get(base + "/etat.json", host="evil.example:80")[0] == 403

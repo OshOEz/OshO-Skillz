@@ -22,6 +22,8 @@
 
 **osho-geo's progress is read from the audit files, never from a status file the model writes.** The dashboard (`suivi.py`) and each skill's resume look at what the scripts and agents produced (`page.json`, `score.json`, engine files with their `error`, `claude.json`, `report.json`). A status written by the model could say "done" when it is not; the files cannot, and an interrupted audit resumes from them without bookkeeping.
 
+**The dashboard's live figures come from the report's own code.** Before the report exists, `suivi.py` calls `assemble.build` on the audit folder, so the score and the citations shown to a client during the audit are the ones the report will hold. Its stream is deduced from the same files and kept in the server's memory; an engine's file has no time per question, so several answers found at once make one summary line rather than invented times. The client's logo is read on the audited site at each audit, never stored in the plugin; a user's own colours stay in `~/.osho-geo/habillage/`, since this repo is public.
+
 **osho-geo's scripts, references and assets stay in `geo-audit`.** The other three skills point to them as `<Base directory>/../geo-audit`. Moving them would break every path in the page auditor, the tests and older audit instructions for no gain, and one copy means one version of the scoring grid.
 
 **Audit folders are versioned by default, with a guard for public repos.** An audit contains detailed vulnerabilities and exploits. The skill checks visibility with `gh`, recommends not versioning when the repo is public, and asks when visibility is unknown.

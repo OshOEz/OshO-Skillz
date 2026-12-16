@@ -4,12 +4,16 @@
 Usage:
   python3 suivi.py <audit-dir> [--no-open]   -> prints the address, opens it in the browser
 The progress is read from the audit's own files at each request, never from a file the model writes, so it
-cannot say more than what is done; a report older than these files is the one of an earlier run. A folder that does not exist yet is accepted. The server listens on
+cannot say more than what is done; a report older than these files is the one of an earlier run. Before the
+report, the score and the citations are computed by assemble.py, so the report will show the same. A folder that
+does not exist yet is accepted. ~/.osho-geo/habillage/suivi.css, if the user installed one, restyles the page. The server listens on
 127.0.0.1 only and stops by itself after 15 minutes without a request. Standard library only.
 """
 import argparse
 import json
+import re
 import sys
+import threading
 import time
 import webbrowser
 from collections import Counter
@@ -20,9 +24,13 @@ from urllib.parse import urlsplit
 sys.dont_write_bytecode = True  # nothing written next to the plugin
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+import assemble  # noqa: E402
 from render import SEVERITIES, unjudged_reason  # noqa: E402
 
 PAGE = HERE.parent / "assets" / "suivi.html"
+SKIN = Path.home() / ".osho-geo" / "habillage" / "suivi.css"  # the user's own restyling, outside the plugin
+LOGOS = {"svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
+STREAM = 80  # events sent to the page
 IDLE = 15 * 60
 STALE = 10 * 60  # no engine file written for this long, with nobody asked to act: the engines were stopped
 ALERT = 240  # the engines wait 180 s for the user: an older a-toi.json was left by a killed run
@@ -58,6 +66,11 @@ def _score(value):
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100 else None
 
 
+def _logo(audit):
+    """The client's logo collect.py found on the audited site, or None."""
+    return next((f for f in (audit / ("logo." + x) for x in LOGOS) if f.is_file()), None)
+
+
 def _lines(path):
     try:
         return [x.strip() for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
@@ -78,19 +91,36 @@ def _cited(levels):
     return sum(x in CITED for x in judged), len(judged)
 
 
+def _marks(questions, key):
+    """What each answer says of the site, in the order asked."""
+    said = {"non": "non cité", "absent": "sans réponse IA"}
+    return [{"question": _text(q.get("question")), "level": "cité" if q.get(key) in CITED else said.get(_text(q.get(key)), "non relevé")}
+            for q in _dicts(questions)]
+
+
+def _live(audit):
+    """What assemble.py would put in the report now; {} when a file is not yet what it expects."""
+    named = re.fullmatch(r"audit-(.+)-\d{4}-\d\d-\d\d", audit.name)
+    domain = named.group(1) if named else _text((_json(audit / "domain.json", dict) or {}).get("domain"))
+    try:
+        return assemble.build(audit, {"domain": domain or ""})
+    except Exception:  # the page goes without these figures until the next turn
+        return {}
+
+
 def _page(folder, report):
     facts = _json(folder / "page.json", dict) or {}
     score = _json(folder / "score.json", dict)
     findings = [f for f in _dicts(_json(folder / "findings.json", list)) if f.get("severity") in SEVERITIES]
     counts = Counter(f["severity"] for f in findings)
     out = {"url": _text(facts.get("url")) or folder.name, "type": _text(facts.get("page_type")) or "autre", "note": None,
-           "reason": None, "counts": {s: counts[s] for s in SEVERITIES}}
+           "reason": None, "counts": {s: counts[s] for s in SEVERITIES}, "read_at": _mtime(folder / "page.json"), "judged_at": None}
     why = unjudged_reason({"page_type": out["type"], "facts": {"errors": _dicts(facts.get("errors")),
                                                                "ssr": _dict(facts.get("ssr"))}})
     judging = (folder / "run.json").exists()
     if score:
         note = _score(score.get("score"))
-        out["state"] = "jugée"
+        out["state"], out["judged_at"] = "jugée", _mtime(folder / "score.json")
         out["note"] = "Bloquant" if score.get("blocked") else None if note is None else str(note)
         out["reason"] = None if out["note"] else "trop de critères non mesurés pour noter"
     elif judging or why == "page non jugée":
@@ -139,7 +169,7 @@ def state(audit, now=None):
               for u in _lines(audit / "urls.txt") if u not in seen]
 
     questions = _lines(audit / "questions.txt")
-    result = report or {}
+    result = report or _live(audit)
     by_name = {_text(e.get("engine")): e for e in _dicts(result.get("engines")) + [_dict(result.get("chatgpt"))]}
     stopped = not alert and now - max(map(_mtime, answers)) > STALE
     engines = []
@@ -156,12 +186,13 @@ def state(audit, now=None):
         else:
             run = "interrompu" if report or stopped else "en cours"
         done = by_name.get(_text(data.get("engine")))
-        cited = _cited([q.get("cited_level") for q in _dicts(done.get("questions"))]) if done else (None, None)
+        answered = _dicts(done.get("questions")) if done else []
+        cited = _cited([q.get("cited_level") for q in answered]) if done else (None, None)
         engines.append({"name": _text(data.get("engine")) or path.stem, "mode": _text(data.get("mode")), "asked": len(asked),
                         "total": total if type(total) is int and len(asked) <= total < 1000 else len(asked),
                         "read": sum(bool(q.get("found_at")) for q in asked),
                         "state": run, "error": (_text(error) or "raison inconnue") if run == "arrêté" else None,
-                        "cited": cited[0], "judged": cited[1]})
+                        "cited": cited[0], "judged": cited[1], "marks": _marks(answered, "cited_level"), "at": _mtime(path)})
     files = len(engines)
     claude = _json(audit / "claude.json", list)
     searched = bool(claude) and len(claude) >= len(questions)
@@ -171,6 +202,7 @@ def state(audit, now=None):
         cited = _cited([q.get("cited") for q in test]) if test else (None, None)
         engines.append({"name": "Claude (recherche web)", "mode": "recherche web", "asked": len(claude),
                         "total": total, "read": len(claude), "error": None, "cited": cited[0], "judged": cited[1],
+                        "marks": _marks(test, "cited"), "at": _mtime(audit / "claude.json"),
                         "state": "terminé" if searched else "interrompu" if report else "en cours"})
     # Without a report, nothing says which engines were planned: at least one, and Claude unless it has no search tool.
     complete = report or files and (searched or any(NO_SEARCH in x for x in _lines(audit / "limites.txt")))
@@ -186,11 +218,14 @@ def state(audit, now=None):
         "rapport": "terminée" if html else "en cours" if report or fresh("editorial.json") else "à venir",
     }
     order = {"en jugement": 0, "à juger": 1, "jugée": 2, "non jugée": 3, "à collecter": 4}
+    mean = _dict(result.get("global"))
+    scored = mean.get("pages_scored")
     return {
         "site": (_lines(audit / "brand.txt") or [""])[0] or _text(result.get("domain")) or audit.name,
-        "folder": str(audit), "now": now, "started": min(times) if times else None,
+        "logo": _logo(audit) is not None, "folder": str(audit), "now": now, "started": min(times) if times else None,
         "finished": _mtime(audit / "rapport.html") if html else None,
-        "alert": alert, "steps": steps, "score": _score(_dict(result.get("global")).get("score")),
+        "alert": alert, "steps": steps, "score": _score(_dict((report or {}).get("global")).get("score")),
+        "mean": {"score": _score(mean.get("score")), "pages": scored if type(scored) is int and 0 <= scored < 10 ** 6 else None},
         "pages": sorted(pages, key=lambda p: order[p["state"]]),
         "questions": len(questions), "engines": engines,
         "findings": [{"page": url, "severity": f["severity"], "title": _text(f.get("title"))}
@@ -199,10 +234,89 @@ def state(audit, now=None):
     }
 
 
+def _many(n, one, many):
+    return "%d %s" % (n, many if n > 1 else one)
+
+
+def events(s):
+    """[(key, event)] of everything the state shows as done. A key is the same at each turn; questions are keyed apart
+    because an engine's file only holds the time of its last answer."""
+    out = []
+
+    def add(key, at, kind, text, ref=None):
+        out.append((key, {"at": at, "kind": kind, "text": text, "ref": ref}))
+
+    judged = {}
+    for p in s["pages"]:
+        url = p["url"]
+        if p.get("read_at"):
+            add(("lue", url, p["read_at"]), p["read_at"], "lecture", "Page lue", url)
+        if p.get("judged_at"):
+            judged[url] = p["judged_at"]
+            worst = [_many(p["counts"][x], x, x + "s") for x in SEVERITIES[:2] if p["counts"][x]]
+            if worst and p["counts"]["critique"]:
+                worst[0] = _many(p["counts"]["critique"], "constat critique", "constats critiques")
+            elif worst:
+                worst[0] = _many(p["counts"]["élevé"], "constat élevé", "constats élevés")
+            note = "Page bloquée" if p["note"] == "Bloquant" else "Page notée %s/100" % p["note"] if p["note"] else "Page jugée, sans note"
+            add(("jugée", url, p["judged_at"]), p["judged_at"], "note", ", ".join([note] + worst), url)
+    for f in s["findings"]:
+        if f["severity"] == "critique" and f["page"] in judged and f["title"]:
+            add(("constat", f["page"], f["title"]), judged[f["page"]], "constat", f["title"], f["page"])
+    for e in s["engines"]:
+        for m in e["marks"]:
+            said = {"cité": "%s cite le site", "non cité": "%s répond sans citer le site",
+                    "sans réponse IA": "%s ne donne pas de réponse IA", "non relevé": "%s : réponse non relevée"}[m["level"]]
+            add(("question", e["name"], m["question"], m["level"]), e["at"], "moteur", said % e["name"], m["question"])
+        if e["state"] in ("arrêté", "interrompu"):
+            add((e["state"], e["name"], e["at"]), e["at"], "arrêt", "%s : relevé %s" % (e["name"], e["state"]), e["error"])
+    if s["finished"]:
+        add(("rapport", s["finished"]), s["finished"], "rapport", "Rapport prêt, en HTML et en PDF" if s["report"]["pdf"] else "Rapport prêt, en HTML")
+    return out
+
+
+class Journal:
+    """The stream since the server started: an event is kept at the time it was first seen."""
+
+    def __init__(self):
+        self.known, self.log, self.lock = set(), [], threading.Lock()
+
+    def add(self, s):
+        """Takes in what is new in `s`; the latest events, latest first."""
+        with self.lock:  # two tabs may ask at once
+            new = [(k, e) for k, e in events(s) if k not in self.known]
+            self.known.update(k for k, _ in new)
+            asked = {}
+            for k, e in new:
+                if k[0] == "question":
+                    asked.setdefault(k[1], []).append((k, e))
+                else:
+                    self.log.append(e)
+            for name, several in asked.items():
+                if len(several) > 1:  # their own times are not known
+                    cited = sum(k[3] == "cité" for k, _ in several)
+                    self.log.append(dict(several[0][1], ref=None, text="%s : %d réponses relevées, %s le site" % (
+                        name, len(several), _many(cited, "cite", "citent") if cited else "aucune ne cite")))
+                else:
+                    self.log.append(several[0][1])
+            self.log.sort(key=lambda e: e["at"])
+            return self.log[:-STREAM - 1:-1]
+
+
+def page():
+    """The page, with the user's own stylesheet after its own when there is one."""
+    body = PAGE.read_bytes()
+    try:
+        return body.replace(b"</head>", b"<style>\n" + SKIN.read_bytes() + b"\n</style>\n</head>", 1)
+    except OSError:
+        return body
+
+
 def handler(audit, port, seen):
     hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
-    files = {"/": PAGE, "/rapport.html": audit / "rapport.html", "/rapport.pdf": audit / "rapport.pdf"}
+    files = {"/rapport.html": audit / "rapport.html", "/rapport.pdf": audit / "rapport.pdf"}
     good = {}  # the last state that could be read
+    journal = Journal()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -212,18 +326,25 @@ def handler(audit, port, seen):
             path = urlsplit(self.path).path
             if path == "/etat.json":
                 try:
-                    good.update(state(audit))
+                    now = state(audit)
+                    good.update(now, events=journal.add(now))
                 except Exception as exc:  # a file nobody foresaw must not take the dashboard down
                     print("état illisible : %r" % exc, file=sys.stderr, flush=True)
                     if not good:
                         return self.send_error(500)
                 body, kind = json.dumps(dict(good, now=time.time())).encode("utf-8"), "json"
+            elif path == "/":
+                body, kind = page(), "html"
+            elif path == "/logo" and _logo(audit):
+                body, kind = _logo(audit).read_bytes(), _logo(audit).suffix[1:]
             elif path in files and files[path].is_file():
                 body, kind = files[path].read_bytes(), files[path].suffix[1:] or "html"
             else:
                 return self.send_error(404)
             self.send_response(200)
-            self.send_header("Content-Type", TYPES[kind])
+            self.send_header("Content-Type", TYPES.get(kind) or LOGOS[kind])
+            if path == "/logo":  # an SVG of the audited site, opened alone, must not run as a page of ours
+                self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
