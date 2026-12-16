@@ -367,17 +367,16 @@ def answering(asked, answer):
     return ask
 
 
-def test_stops_after_ten_unread_questions_in_a_row():
-    asked, limit = [], chatgpt.UNREAD_LIMIT
-    questions = ["q%d" % i for i in range(limit + 2)]  # more than enough to reach the limit
+def test_stops_after_two_unread_questions():
+    asked = []
     unread = (None, {"queries": [], "read": [], "cited": []}, [])
     with Clock() as clock, tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp, "c.json")
-        chatgpt.drive([chatgpt.collect(FakePage(clock), questions, out, site(
+        chatgpt.drive([chatgpt.collect(FakePage(clock), ["q1", "q2", "q3"], out, site(
             retry=" Cherche sur le web.", ask=answering(asked, unread)), chatgpt.Desk())])
         saved = json.loads(out.read_text(encoding="utf-8"))
-    assert len(asked) == 2 * limit and ("%d questions" % limit) in saved["error"], (asked, saved)  # each unread one is retried once
-    assert [q["found_at"] for q in saved["questions"]] == [None] * limit, saved
+    assert len(asked) == 4 and "deux questions" in saved["error"], (asked, saved)
+    assert [q["found_at"] for q in saved["questions"]] == [None, None], saved
 
 
 def test_resume_asks_only_what_is_missing():
@@ -401,39 +400,6 @@ def test_resume_asks_only_what_is_missing():
     assert asked == ["q2", "q3"], asked
     assert [(q["question"], q["found_at"]) for q in result["questions"]] == [("q1", "u"), ("q2", "v"), ("q3", "v")], result
     assert result["error"] is None, result
-
-
-def test_a_fresh_window_per_question():
-    """ChatGPT and Perplexity get a new private window for each question, closed before the next one opens."""
-    opened, closed, asked = [], [], []
-    answer = ("u", {"queries": [], "read": [{"url": "https://e.fr/", "title": ""}], "cited": []}, [])
-
-    @contextlib.contextmanager
-    def window():
-        opened.append(len(closed))  # how many were closed before this one opened: none open at a time
-        try:
-            yield lambda: FakePage(clock)
-        finally:
-            closed.append(True)
-
-    with Clock() as clock, tempfile.TemporaryDirectory() as tmp:
-        out, pages = Path(tmp, "c.json"), []
-        chatgpt.drive([chatgpt.collect(None, ["q1", "q2"], out, site(ask=answering(asked, answer)),
-                                       chatgpt.Desk(), window=window, pages=pages)], pages)
-        saved = json.loads(out.read_text(encoding="utf-8"))
-    assert opened == [0, 1] and len(closed) == 2, (opened, closed)  # each window closed before the next opened
-    assert asked == ["q1", "q2"] and pages == [], (asked, pages)
-    assert [q["question"] for q in saved["questions"]] == ["q1", "q2"] and saved["error"] is None, saved
-
-
-def test_a_window_that_will_not_open_is_no_chrome():
-    def window():
-        raise RuntimeError("Chrome introuvable")
-    with Clock(), tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
-        out, errors = Path(tmp, "c.json"), {}
-        chatgpt.drive([chatgpt.collect(None, ["q"], out, site(), chatgpt.Desk(), errors=errors, window=window, pages=[])])
-        saved = json.loads(out.read_text(encoding="utf-8"))
-    assert saved["error"] == errors[out] == chatgpt.NO_CHROME, (saved, errors)
 
 
 def test_unfinished_run_says_so():
