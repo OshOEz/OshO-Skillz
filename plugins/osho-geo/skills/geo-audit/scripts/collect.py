@@ -4,7 +4,7 @@
 Usage:
   python3 collect.py page <url> --out <dir>                  -> <dir>/<slug>/page.html and page.json
   python3 collect.py pages <urls-file> --out <dir>           -> the same for each URL of the file, one per line
-  python3 collect.py domain <url> --brand <name> --out <dir> -> <dir>/domain.json
+  python3 collect.py domain <url> --brand <name> --out <dir> -> <dir>/domain.json, and <dir>/logo.<ext> when the home page shows one
   python3 collect.py domain <url> --brand-file <file> [--urls-file <file>] --out <dir>
 Exit 0 even when a fetch fails: the failure goes into "status" and "errors". A URL that is not plain
 http(s) or holds a space, a double quote or a shell character is not fetched: "errors" says why. Standard library only.
@@ -26,6 +26,7 @@ AARON = HERE / "aaron"
 sys.path.insert(0, str(HERE))
 import check_page  # noqa: E402
 import citability  # noqa: E402
+import logo  # noqa: E402
 import sample  # noqa: E402
 
 
@@ -213,6 +214,24 @@ def _bare_host(url):
     return host[4:] if host.startswith("www.") else host
 
 
+def save_logo(origin, get, out):
+    """The site's logo for the dashboard. Only a decoration: without one, nothing is said."""
+    def fetch(address):
+        r = None if unsafe(address) else get(address)
+        return r["body"] if r and r["status"] == 200 and not r["error"] else None
+
+    try:
+        r = get(origin + "/")
+        ctype = r["headers"].get("Content-Type") or r["headers"].get("content-type") or ""
+        found = logo.find(_decode(r["body"] or b"", ctype), r["url"] or origin, fetch) if r["status"] == 200 else None
+    except Exception:
+        found = None
+    if found:
+        for old in Path(out).glob("logo.*"):
+            old.unlink()
+        Path(out, "logo." + found[0]).write_bytes(found[1])
+
+
 def collect_domain(url, brand, out, get, run, urls=()):
     """`urls`: the audited pages; each host among them other than the domain's gets its own facts."""
     parts = urlsplit(url if "://" in url else "https://" + url)
@@ -231,6 +250,7 @@ def collect_domain(url, brand, out, get, run, urls=()):
     except Exception as exc:
         errors.append(_error("kg", exc))
     Path(out).mkdir(parents=True, exist_ok=True)
+    save_logo(origin, get, out)
     Path(out, "domain.json").write_text(json.dumps(domain, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
