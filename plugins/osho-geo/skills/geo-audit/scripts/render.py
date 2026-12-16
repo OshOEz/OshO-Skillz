@@ -7,6 +7,7 @@ Usage:
 Without Chrome, --pdf prints one line and exits 0 with the HTML only. Standard library only.
 """
 import argparse
+import base64
 import json
 import re
 import shutil
@@ -19,6 +20,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import logo as logo_file  # noqa: E402
+
 CSS_PATH = HERE.parent / "assets" / "rapport.css"
 CHROMES = ("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
            "/Applications/Chromium.app/Contents/MacOS/Chromium",
@@ -94,6 +98,68 @@ SCRIPT = """<script>
       }
     });
   }
+  // The list of pages opens under the mouse, and on a tap or a key.
+  if (document.getElementById('page-list')) {
+    const button = document.querySelector('nav .tab'), list = document.getElementById('page-list');
+    let timer;
+    const isOpen = () => list.matches(':popover-open');
+    const place = () => {
+      if (!isOpen()) return;
+      const box = button.getBoundingClientRect();
+      list.style.left = Math.max(12, Math.min(box.left, innerWidth - list.offsetWidth - 12)) + 'px';
+      list.style.top = box.bottom + 4 + 'px';
+      list.style.maxHeight = Math.max(160, innerHeight - box.bottom - 16) + 'px';
+    };
+    const open = () => {
+      clearTimeout(timer);
+      if (isOpen()) return;
+      list.showPopover();
+      place();
+      const current = list.querySelector('[aria-current]');
+      if (current) list.scrollTop = current.offsetTop - list.clientHeight / 2;
+      button.setAttribute('aria-expanded', 'true');
+    };
+    const close = () => {
+      clearTimeout(timer);
+      if (isOpen()) list.hidePopover();
+      button.setAttribute('aria-expanded', 'false');
+    };
+    for (const zone of [button, list]) {
+      zone.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') open(); });
+      zone.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') timer = setTimeout(close, 250); });
+    }
+    // A mouse has already opened the list by hovering: its click must not close it.
+    button.addEventListener('click', e => { if (e.pointerType !== 'mouse' && isOpen()) close(); else open(); });
+    list.addEventListener('click', e => { if (e.target.closest('a')) close(); });
+    document.addEventListener('pointerdown', e => { if (!button.contains(e.target) && !list.contains(e.target)) close(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape' && isOpen()) { close(); button.focus(); } });
+    list.addEventListener('focusout', e => { if (e.relatedTarget && e.relatedTarget !== button && !list.contains(e.relatedTarget)) close(); });
+    addEventListener('scroll', place, {passive: true});
+    addEventListener('resize', place);
+  }
+  // The tab of the section being read: the last one whose top has passed under the menu.
+  const nav = document.querySelector('nav');
+  const links = [...nav.querySelectorAll('a')].map(a => [a, document.getElementById(a.hash.slice(1))]);
+  let selected, waiting;
+  const select = () => {
+    waiting = false;
+    const line = nav.offsetHeight + 40;
+    const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+    const passed = links.filter(([, section]) => section.getBoundingClientRect().top <= line);
+    const link = atEnd ? links.at(-1)[0] : passed.length ? passed.at(-1)[0] : null;
+    if (link === selected) return;
+    if (selected) selected.removeAttribute('aria-current');
+    selected = link;
+    if (link) link.setAttribute('aria-current', 'true');
+    const tabOfPages = nav.querySelector('.tab'), inList = !!link && !!link.closest('#page-list');
+    if (tabOfPages) tabOfPages.classList.toggle('current', inList);
+    const tab = inList ? tabOfPages : link;
+    if (tab) nav.scrollLeft += tab.getBoundingClientRect().left - (nav.clientWidth - tab.offsetWidth) / 2;
+  };
+  const later = () => { if (!waiting) { waiting = true; requestAnimationFrame(select); } };
+  addEventListener('scroll', later, {passive: true});
+  addEventListener('resize', later);
+  select();
   window.addEventListener('beforeprint', function() {
     document.querySelectorAll('details').forEach(function(d) { d.open = true; });
   });
@@ -235,23 +301,7 @@ def score_remark(page):
     return ""
 
 
-def verdict(report):
-    """Who cites the site, the engine that does it most first; nothing when no answer could be read."""
-    said = [(engine, counted(answers)) for engine, answers, _ in engines(report)]
-    rows = [(engine, sum(level != "non" for level in levels), len(levels)) for engine, levels in said if levels]
-    if not rows:
-        return ""
-    cited, total = sum(r[1] for r in rows), sum(r[2] for r in rows)
-    brand = e(report.get("brand")) or "le site"
-    title = ("%d réponse%s d'IA sur %d cite%s %s" % (cited, "s" if cited > 1 else "", total, "nt" if cited > 1 else "", brand)
-             if cited else "Aucune réponse d'IA ne cite %s, sur %d" % (brand, total))
-    rows.sort(key=lambda r: (-r[1] / r[2], -r[1]))
-    return '<div class="verdict"><h2>%s</h2><div class="bars">%s</div></div>' % (title, "".join(
-        '<div><span>%s</span><i style="--v:%d%%"></i><b>%d sur %d</b></div>' % (e(engine), round(100 * n / of), n, of)
-        for engine, n, of in rows))
-
-
-def cover(report, pdf=False):
+def cover(report, pdf=False, logo=""):
     g = (report.get("global") or {}).get("score")
     badge = ('<span class="score-number">%d</span><span class="score-denom">/100</span>'
              '<span class="score-label">%s</span>' % (g, band(g)) if g is not None else
@@ -272,10 +322,11 @@ def cover(report, pdf=False):
     name = re.sub(r"[^a-z0-9.]+", "-", str(report.get("domain") or "site").lower()).strip("-")
     button = ('<p class="cover-tools"><a id="pdf" class="button" href="rapport.pdf" download="audit-geo-%s.pdf">'
               'Télécharger le PDF</a> <span role="status"></span></p>' % name) if pdf else ""
-    return ('<header id="cover-section"><h1>%s</h1><p class="cover-domain">Audit de visibilité dans les moteurs de '
-            'réponse IA (GEO) · %s%s</p>%s%s<div class="cover-main%s"><div class="geo-score-badge">%s</div>%s</div>'
+    image = '<img class="cover-logo" src="%s" alt="">' % e(logo) if logo else ""  # the name follows as the title
+    return ('<header id="cover-section">%s<h1>%s</h1><p class="cover-domain">Audit de visibilité dans les moteurs de '
+            'réponse IA (GEO) · %s%s</p>%s<div class="cover-main%s"><div class="geo-score-badge">%s</div>%s</div>'
             '<div class="cover-meta-grid">%s</div></header>'
-            % (e(report.get("brand")) or "Rapport d'audit GEO", e(report.get("domain")), day, button, verdict(report),
+            % (image, e(report.get("brand")) or "Rapport d'audit GEO", e(report.get("domain")), day, button,
                "" if chart else " alone", badge, chart, items))
 
 
@@ -659,19 +710,34 @@ def method(report):
     return out
 
 
-def render(report, css, pdf=False):
-    """Complete HTML document; every value from the report is escaped. `pdf`: rapport.pdf sits beside the page."""
+def menu(parts, pages):
+    """One tab per section; the audited pages share theirs, in a list with their scores."""
+    link_to = '<a href="#%s">%s</a>'
+    hosts = {short(p.get("url")).partition("/")[0] for p in pages}
+    rows = ""
+    for i, p in enumerate(pages, 1):
+        host, _, path = short(p.get("url")).partition("/")
+        name = short(p.get("url")) if len(hosts) > 1 else "/" + path if path else "Accueil"
+        rows += link_to % ("page-%d" % i, "<span>%s</span><b>%s</b>" % (e(name), page_note(p).replace("—", "non notée")))
+    grouped = ('<button type="button" class="tab" aria-expanded="false" aria-controls="page-list">Pages auditées</button>'
+               '<div id="page-list" popover="manual">%s%s</div>' % (link_to % ("pages", "Tableau de toutes les notes"), rows))
+    return "".join(grouped if key == "pages" and pages else link_to % (key, e(label))
+                   for key, label, _ in parts if not key.startswith("page-"))
+
+
+def render(report, css, pdf=False, logo=""):
+    """Complete HTML document; every value from the report is escaped. `pdf`: rapport.pdf sits beside the page.
+    `logo`: the audited site's, as a data: address."""
     name = report.get("brand") or report.get("domain") or ""
     pages = report.get("pages") or []
     parts = [("synthese", "Synthèse", synthesis(report)), ("actions", "Plan d'action", actions(report)),
              ("pages", "Pages auditées", pages_table(report))]
-    parts += [("page-%d" % i, "/" + short(p.get("url")).partition("/")[2].rpartition("/")[2], page_section(p))
-              for i, p in enumerate(pages, 1)]
+    parts += [("page-%d" % i, "", page_section(p)) for i, p in enumerate(pages, 1)]
     parts += [("citation", "Êtes-vous cité ?", citation(report)), ("chatgpt", "Coulisses de ChatGPT", chatgpt(report)),
               ("robots", "Robots IA", robots(report)),
               ("autorite", "Autorité", authority(report)), ("methode", "Méthode et limites", method(report))]
     parts = [part for part in parts if part[2]]
-    nav = "".join('<a href="#%s">%s</a>' % (key, e(label)) for key, label, _ in parts)
+    nav = menu(parts, pages)
     body = "".join('<section id="%s"%s>%s</section>' % (key, ' class="page"' if key.startswith("page-") else "", html)
                    for key, _, html in parts)
     return """<!DOCTYPE html>
@@ -680,14 +746,14 @@ def render(report, css, pdf=False):
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Audit GEO — %s</title>
-<meta name="claude:search" content="Rapport d'audit GEO du site %s : visibilité dans les moteurs de réponse IA. Note globale, notes des pages sur la grille CORE-EEAT, accès des robots IA, constats avec correctif et preuve à déplier, plan d'action. Couverture vert profond avec la note en très grand et une barre par dimension.">
+<meta name="claude:search" content="Rapport d'audit GEO du site %s : visibilité dans les moteurs de réponse IA. Note globale, notes des pages sur la grille CORE-EEAT, accès des robots IA, constats avec correctif et preuve à déplier, plan d'action. Couverture prune avec la note en très grand et une barre par dimension.">
 <style>
 %s
 </style>
 <style>
 @page {
-  @bottom-center { content: "Audit GEO"; font-family: system-ui, sans-serif; font-size: 7.5pt; color: #51635d; }
-  @bottom-right { content: "Page " counter(page) " sur " counter(pages); font-family: system-ui, sans-serif; font-size: 7.5pt; color: #51635d; }
+  @bottom-center { content: "Audit GEO"; font-family: system-ui, sans-serif; font-size: 7.5pt; color: #5a5a5a; }
+  @bottom-right { content: "Page " counter(page) " sur " counter(pages); font-family: system-ui, sans-serif; font-size: 7.5pt; color: #5a5a5a; }
 }
 </style>
 </head>
@@ -700,7 +766,7 @@ def render(report, css, pdf=False):
 %s
 </body>
 </html>
-""" % (e(name), e(report.get("domain")), css, cover(report, pdf), nav, body, SCRIPT)
+""" % (e(name), e(report.get("domain")), css, cover(report, pdf, logo), nav, body, SCRIPT)
 
 
 def chrome(lookup):
@@ -718,7 +784,9 @@ def main(argv=None, lookup=shutil.which):
     out.mkdir(parents=True, exist_ok=True)
     page = out / "rapport.html"
     css = CSS_PATH.read_text(encoding="utf-8")
-    page.write_text(render(report, css), encoding="utf-8")
+    image = logo_file.saved(Path(args.report).resolve().parent)
+    logo = "data:%s;base64,%s" % (logo_file.TYPES[image.suffix[1:]], base64.b64encode(image.read_bytes()).decode()) if image else ""
+    page.write_text(render(report, css, logo=logo), encoding="utf-8")
     print(page)
     if not args.pdf:
         return 0
@@ -736,7 +804,7 @@ def main(argv=None, lookup=shutil.which):
     if done.returncode != 0 or not pdf.exists():
         print("Chrome a échoué : %s" % done.stderr.strip()[-300:], file=sys.stderr)
         return 1
-    page.write_text(render(report, css, pdf=True), encoding="utf-8")  # the button, now that the file is there
+    page.write_text(render(report, css, pdf=True, logo=logo), encoding="utf-8")  # the button, now that the file is there
     print(pdf)
     return 0
 

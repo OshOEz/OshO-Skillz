@@ -6,7 +6,7 @@ Usage:
 The progress is read from the audit's own files at each request, never from a file the model writes, so it
 cannot say more than what is done; a report older than these files is the one of an earlier run. Before the
 report, the score and the citations are computed by assemble.py, so the report will show the same. A folder that
-does not exist yet is accepted. ~/.osho-geo/habillage/suivi.css, if the user installed one, restyles the page. The server listens on
+does not exist yet is accepted. The server listens on
 127.0.0.1 only and stops by itself after 15 minutes without a request. Standard library only.
 """
 import argparse
@@ -25,11 +25,10 @@ sys.dont_write_bytecode = True  # nothing written next to the plugin
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import assemble  # noqa: E402
+import logo  # noqa: E402
 from render import SEVERITIES, unjudged_reason  # noqa: E402
 
 PAGE = HERE.parent / "assets" / "suivi.html"
-SKIN = Path.home() / ".osho-geo" / "habillage" / "suivi.css"  # the user's own restyling, outside the plugin
-LOGOS = {"svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 STREAM = 80  # events sent to the page
 IDLE = 15 * 60
 STALE = 10 * 60  # no engine file written for this long, with nobody asked to act: the engines were stopped
@@ -64,11 +63,6 @@ def _text(value):
 def _score(value):
     """A score from 0 to 100, else None: JSON also lets NaN, infinity and true through."""
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 100 else None
-
-
-def _logo(audit):
-    """The client's logo collect.py found on the audited site, or None."""
-    return next((f for f in (audit / ("logo." + x) for x in LOGOS) if f.is_file()), None)
 
 
 def _lines(path):
@@ -222,7 +216,7 @@ def state(audit, now=None):
     scored = mean.get("pages_scored")
     return {
         "site": (_lines(audit / "brand.txt") or [""])[0] or _text(result.get("domain")) or audit.name,
-        "logo": _logo(audit) is not None, "folder": str(audit), "now": now, "started": min(times) if times else None,
+        "logo": logo.saved(audit) is not None, "folder": str(audit), "now": now, "started": min(times) if times else None,
         "finished": _mtime(audit / "rapport.html") if html else None,
         "alert": alert, "steps": steps, "score": _score(_dict((report or {}).get("global")).get("score")),
         "mean": {"score": _score(mean.get("score")), "pages": scored if type(scored) is int and 0 <= scored < 10 ** 6 else None},
@@ -303,15 +297,6 @@ class Journal:
             return self.log[:-STREAM - 1:-1]
 
 
-def page():
-    """The page, with the user's own stylesheet after its own when there is one."""
-    body = PAGE.read_bytes()
-    try:
-        return body.replace(b"</head>", b"<style>\n" + SKIN.read_bytes() + b"\n</style>\n</head>", 1)
-    except OSError:
-        return body
-
-
 def handler(audit, port, seen):
     hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
     files = {"/rapport.html": audit / "rapport.html", "/rapport.pdf": audit / "rapport.pdf"}
@@ -334,15 +319,15 @@ def handler(audit, port, seen):
                         return self.send_error(500)
                 body, kind = json.dumps(dict(good, now=time.time())).encode("utf-8"), "json"
             elif path == "/":
-                body, kind = page(), "html"
-            elif path == "/logo" and _logo(audit):
-                body, kind = _logo(audit).read_bytes(), _logo(audit).suffix[1:]
+                body, kind = PAGE.read_bytes(), "html"
+            elif path == "/logo" and logo.saved(audit):
+                body, kind = logo.saved(audit).read_bytes(), logo.saved(audit).suffix[1:]
             elif path in files and files[path].is_file():
                 body, kind = files[path].read_bytes(), files[path].suffix[1:] or "html"
             else:
                 return self.send_error(404)
             self.send_response(200)
-            self.send_header("Content-Type", TYPES.get(kind) or LOGOS[kind])
+            self.send_header("Content-Type", TYPES.get(kind) or logo.TYPES[kind])
             if path == "/logo":  # an SVG of the audited site, opened alone, must not run as a page of ours
                 self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
             self.send_header("Content-Length", str(len(body)))

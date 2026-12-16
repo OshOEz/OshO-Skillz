@@ -6,7 +6,7 @@
 |---|---|---|
 | `chatgpt` (par défaut) | Chrome, sans compte | gardé dans Chrome ; API seulement avec `--api chatgpt` (`openai`, ou `openrouter`) |
 | `google-apercu`, `google-ia` (par défaut) | Chrome : l'Aperçu IA des résultats, et le Mode IA | pas d'API |
-| `perplexity` (sur demande) | Chrome : 2 ou 3 questions sans compte, puis il faut se connecter dans l'onglet | API (`perplexity`, ou `openrouter`) |
+| `perplexity` (sur demande) | Chrome : 2 ou 3 questions sans compte, puis il faut se connecter dans l'onglet. **Peu fiable** : le 16 décembre 2026, aucune réponse lue en quatre passages, même connecté ; le dire avant de le lancer | API (`perplexity`, ou `openrouter`) |
 | `duckduckgo`, `meta` (sur demande) | Chrome, sans compte, conditions à accepter ; Meta demande un compte après une vingtaine de questions dans la journée | pas d'API |
 | `gemini`, `grok` (sur demande) | impossible : compte obligatoire | API (`gemini`, `xai`, ou `openrouter`) |
 | `mistral` (sur demande) | impossible : compte obligatoire | API (`mistral` seulement) |

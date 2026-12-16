@@ -7,31 +7,31 @@
 <title>Suivi de l'audit GEO</title>
 <style>
 /* osho-geo live dashboard: steps, stream, results. System fonts only, no third-party call.
-   A user's own ~/.osho-geo/habillage/suivi.css comes after this sheet: it changes these tokens. */
+   Same colours as rapport.css. */
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #0b1a17);
-  --ink: light-dark(#10211d, #e9f2ee);
-  --soft: light-dark(#51635d, #a5b8b1);
-  --line: light-dark(#d5dfda, #28403a);
-  --panel: light-dark(#f1f6ee, #122722);
-  --brand: light-dark(#00463c, #063a32);
-  --link: light-dark(#00594c, #9fe0cb);
-  --lime: #e6f5c8;
-  --coral: #ff6f59;
-  --alert: light-dark(#b5301b, #ff9a89);
-  --bar: light-dark(#00463c, #a9d8a0);
-  --ground: light-dark(#f4f7f4, #0b1a17);
-  --card: light-dark(#ffffff, #122722);
-  --accent: light-dark(#00725f, #a9d8a0);
-  --on-accent: light-dark(#ffffff, #0b1a17);
-  --done: light-dark(#e6f5c8, #1d3a33);
-  --on-done: light-dark(#00463c, #cdeec5);
-  --feed: light-dark(#10211d, #071210);
+  --bg: light-dark(#ffffff, #2e293b);
+  --ink: light-dark(#2e293b, #ffffff);
+  --soft: light-dark(#5a5a5a, #d8d2dc);
+  --line: light-dark(#e3e3e6, #514a61);
+  --panel: light-dark(#f0eff2, #3a344a);
+  --brand: #5e1b47;
+  --link: light-dark(#c2185b, #ff9db0);
+  --pale: #fbe4ec;
+  --warm: #e8823a;
+  --alert: light-dark(#b0164f, #ffb27a);
+  --bar: var(--accent);
+  --ground: light-dark(#f6f6f7, #221e2d);
+  --card: light-dark(#ffffff, #2e293b);
+  --accent: light-dark(#c2185b, #ff7a94);
+  --on-accent: light-dark(#ffffff, #2e293b);
+  --done: light-dark(#fbe4ec, #5e1b47);
+  --on-done: light-dark(#5e1b47, #fbe4ec);
+  --feed: light-dark(#2e293b, #17141f);
   --feed-ink: #ffffff;
-  --feed-soft: #a5b8b1;
-  --feed-mark: #b9e6b0;
-  --feed-alert: #ff9a89;
+  --feed-soft: #bdb6c6;
+  --feed-mark: #ff9db0;
+  --feed-alert: #ffb27a;
   --feed-new: #ffffff14;
 }
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
@@ -39,11 +39,11 @@ body { margin: 0; background: var(--ground); color: var(--ink); font: 16px/1.5 "
 h1, h2, h3, p, ul { margin: 0; }
 .wrap { padding-inline: max(3vw, 16px, calc((100vw - 1400px) / 2)); }
 a { color: var(--link); text-underline-offset: 3px; }
-:focus-visible { outline: 3px solid var(--coral); outline-offset: 3px; border-radius: 4px; }
+:focus-visible { outline: 3px solid var(--warm); outline-offset: 3px; border-radius: 4px; }
 [hidden] { display: none !important; }
 
 /* Alert: the only thing that asks for the user */
-#alert { position: sticky; top: 0; z-index: 3; background: var(--coral); color: #2b0a04; }
+#alert { position: sticky; top: 0; z-index: 3; background: var(--warm); color: #111111; }
 #alert:empty { display: none; }
 #alert .wrap { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; padding-block: 16px; }
 #alert strong { font-size: 24px; letter-spacing: -0.02em; }
@@ -109,7 +109,7 @@ h1 { font-size: clamp(32px, 4vw, 48px); letter-spacing: -0.02em; line-height: 1.
 .pill.run { background: var(--accent); color: var(--on-accent); }
 .pill.run::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: beat 1.4s ease-in-out infinite; }
 .pill.ok { background: var(--done); color: var(--on-done); }
-.pill.stop { background: var(--coral); color: #2b0a04; }
+.pill.stop { background: var(--warm); color: #111111; }
 .pill.off { background: var(--panel); color: var(--soft); }
 @keyframes beat { 50% { opacity: 0.25; } }
 
@@ -130,8 +130,8 @@ main > section { padding-top: 44px; }
 .counts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
 .counts span, .sev { display: inline-block; min-width: 30px; padding: 2px 9px; border-radius: 99px; text-align: center; font-size: 14px; font-weight: 600; background: var(--panel); color: var(--ink); }
 .critical { background: var(--alert) !important; color: var(--bg) !important; }
-.high { background: var(--coral) !important; color: #2b0a04 !important; }
-.medium { background: var(--lime) !important; color: #00463c !important; }
+.high { background: var(--warm) !important; color: #111111 !important; }
+.medium { background: var(--pale) !important; color: #5e1b47 !important; }
 .reason { color: var(--soft); font-size: 14px; text-align: right; }
 
 .findings { list-style: none; padding: 0; }
