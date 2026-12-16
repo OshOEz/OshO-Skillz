@@ -28,7 +28,6 @@ L'utilisateur donne une ou plusieurs URL, ou un site.
 Dans ce même message, poser aussi les autres questions qui ne dépendent pas des pages :
 
 - **Connecteur** : selon `references/connecteurs.md` (« Détecter », puis « Absent : demander une fois », ou, s'il y en a un, l'étape 1 de « Présent »). Retenir `CONNECTOR` = `Ahrefs`, `Semrush` ou rien, et ses réponses.
-- **Habillage** : seulement si `~/.osho-geo/habillage/habiller.py` existe, la question de l'étape « Habillage » de `osho-geo:geo-rapport`.
 
 Les questions du test de citation se tirent des pages : `osho-geo:geo-moteurs` les fait valider dès la collecte faite.
 
@@ -47,4 +46,4 @@ Pendant tout ce temps, un moteur qui « attend une action » se répète aussit�
 
 ## 4. Rapport
 
-Quand `osho-geo:geo-pages` et `osho-geo:geo-moteurs` disent tous deux qu'ils ont fini (leur « Fini quand ») : `osho-geo:geo-rapport`, arguments : `$A` et la réponse sur l'habillage. Sa réponse est la réponse finale de l'audit.
+Quand `osho-geo:geo-pages` et `osho-geo:geo-moteurs` disent tous deux qu'ils ont fini (leur « Fini quand ») : `osho-geo:geo-rapport`, argument : `$A`. Sa réponse est la réponse finale de l'audit.

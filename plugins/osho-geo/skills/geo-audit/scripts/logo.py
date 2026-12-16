@@ -1,9 +1,10 @@
-"""Finds the logo of an audited site in the HTML of its home page, for the live dashboard. Standard library only."""
+"""Finds the logo of an audited site in the HTML of its home page, for the live dashboard and the cover of the report. Standard library only."""
 import re
 from html import unescape
 from urllib.parse import urljoin, urlsplit
 
 MAX_BYTES = 1_000_000
+TYPES = {"svg": "image/svg+xml", "png": "image/png", "jpg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
 # The page may be hostile: every pattern here stays linear, none runs from each "<a" to the end of the page.
 LINK_START = re.compile(r"<a\b([^<>]*)>", re.I)
 TAG = re.compile(r"<(img|link)\b([^<>]*)>", re.I)
@@ -101,3 +102,8 @@ def find(html, url, fetch):
         if body and len(body) <= MAX_BYTES and kind(body):
             return kind(body), body
     return None
+
+
+def saved(folder):
+    """The logo collect.py wrote in an audit folder, or None."""
+    return next((f for f in (folder / ("logo." + x) for x in TYPES) if f.is_file()), None)

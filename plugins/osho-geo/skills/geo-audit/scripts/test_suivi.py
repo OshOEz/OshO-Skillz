@@ -217,19 +217,6 @@ def test_stream_of_a_finished_audit():
         assert len(texts(events)) == len(set((e["text"], e["ref"]) for e in events)) < 12, texts(events)
 
 
-def test_skin_is_added_when_installed():
-    before = suivi.SKIN
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            suivi.SKIN = Path(tmp, "suivi.css")
-            assert suivi.page() == suivi.PAGE.read_bytes()
-            write(suivi.SKIN, ":root { --accent: #123456; }")
-            body = suivi.page().decode("utf-8")
-            assert body.index("--accent: #123456") > body.index("</style>") and body.index("--accent: #123456") < body.index("</head>")
-        finally:
-            suivi.SKIN = before
-
-
 def test_waiting_engine_is_not_interrupted():
     """With --resume, an engine waits for its tab while another one is at work."""
     with tempfile.TemporaryDirectory() as tmp:
