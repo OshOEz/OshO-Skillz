@@ -191,6 +191,16 @@ def test_llms_txt_is_information():
     assert "critique" not in para[0].lower() and "élevé" not in para[0].lower(), para
 
 
+def test_agent_search_only_on_cloudflare():
+    off = section(render.render(report(), CSS), "Accès des robots IA")
+    assert "Search for Agents" not in off, off
+    r = report()
+    r["domain_facts"]["agent_search"] = {"status": 404, "present": False, "cloudflare": True}
+    on = section(render.render(r, CSS), "Accès des robots IA")
+    para = [p for p in re.findall(r"<p>.*?</p>", on, re.S) if "Search for Agents" in p]
+    assert para and "Information" in para[0] and "pas mesuré" in para[0], on
+
+
 def test_failed_page_listed():
     r = report()
     r["pages"][2]["facts"]["errors"] = [{"step": "fetch", "message": "HTTP 404"}]

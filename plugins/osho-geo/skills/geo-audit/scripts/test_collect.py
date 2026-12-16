@@ -144,7 +144,20 @@ def test_cli_domain():
         {"token": "GPTBot", "note": "OpenAI — model training crawler", "allowed": False},
         {"token": "OAI-SearchBot", "note": "OpenAI — ChatGPT search results crawler", "allowed": True}]}, domain
     assert domain["llms_txt"] == {"status": 200, "present": True}, domain
+    assert domain["agent_search"] == {"status": 200, "present": True, "cloudflare": False}, domain
     assert domain["kg"] == kg and domain["errors"] == [], domain
+
+
+def test_agent_search_on_cloudflare():
+    """An HTML catch-all is no search endpoint; cf-ray or server: cloudflare tells the site is behind Cloudflare."""
+    def get(url, **kw):
+        return {"status": 200, "url": url, "body": b"<html></html>", "error": None,
+                "headers": {"Content-Type": "text/html", "Server": "cloudflare"}}
+    facts = collect.host_facts("https://exemple.fr", get, lambda *a: {"status": 200, "ai_bots": []}, [])
+    assert facts["agent_search"] == {"status": 200, "present": False, "cloudflare": True}, facts
+    plain = collect.host_facts("https://exemple.fr", fake_get(status=404, body=b""),
+                               lambda *a: {"status": 200, "ai_bots": []}, [])
+    assert plain["agent_search"] == {"status": 404, "present": False, "cloudflare": False}, plain
 
 
 def test_cli_domain_network_down():
@@ -156,7 +169,7 @@ def test_cli_domain_network_down():
         domain = json.loads(Path(tmp, "domain.json").read_text(encoding="utf-8"))
     assert code == 0
     assert domain["llms_txt"] == {"status": 0, "present": False}, domain
-    assert {e["step"] for e in domain["errors"]} == {"robots", "llms_txt", "kg"}, domain["errors"]
+    assert {e["step"] for e in domain["errors"]} == {"robots", "llms_txt", "agent_search", "kg"}, domain["errors"]
 
 
 def recording_get(calls):

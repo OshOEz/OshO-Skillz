@@ -188,6 +188,18 @@ def host_facts(origin, get, run, errors):
         _unreachable("llms_txt", r, errors)
     except Exception as exc:
         errors.append(_error("llms_txt", exc))
+    try:
+        # Cloudflare's Search for Agents endpoint; the headers also tell whether the site sits behind Cloudflare.
+        r = get(origin + "/.well-known/search?q=contact")
+        headers = {k.lower(): v for k, v in r["headers"].items()}
+        facts["agent_search"] = {
+            "status": r["status"],
+            "present": r["status"] == 200 and bool(r["body"].strip())
+            and "html" not in (headers.get("content-type") or "").lower(),
+            "cloudflare": "cf-ray" in headers or (headers.get("server") or "").lower() == "cloudflare"}
+        _unreachable("agent_search", r, errors)
+    except Exception as exc:
+        errors.append(_error("agent_search", exc))
     return facts
 
 

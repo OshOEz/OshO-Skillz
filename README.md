@@ -152,7 +152,7 @@ questions.txt     the citation test questions you checked
 limites.txt       limits noted along the way, for the report
 chatgpt.json      pages ChatGPT read and cited per question
 moteurs/          the same for each other engine (engines.py)
-domain.json       AI bots in robots.txt, llms.txt, Wikidata (collect.py domain)
+domain.json       AI bots in robots.txt, llms.txt, Search for Agents, Wikidata (collect.py domain)
 pages/<slug>/     page.html, page.json (script facts, collect.py pages), run.json (80 criteria), findings.json, score.json
 ```
 
