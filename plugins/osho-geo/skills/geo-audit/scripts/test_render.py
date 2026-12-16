@@ -95,7 +95,7 @@ def test_sections_in_order():
     assert out.index('id="cover-section"') < out.index('id="content"'), "cover first"
     want = ["Synthèse", "Plan d'action", "Pages auditées", PAGE, "Page : exemple.fr", "Page : exemple.fr/contact",
             "Êtes-vous cité ?", "Accès des robots IA", "Autorité du domaine", "Méthode et limites"]
-    assert h2s(out) == want, h2s(out)
+    assert h2s(out) == ["2 réponses d'IA sur 3 citent Atelier Exemple"] + want, h2s(out)
     targets = re.findall(r'<a href="#([^"]+)"', out[out.index("<nav"):out.index("</nav>")])
     assert len(targets) == len(want) and all('<section id="%s"' % x in out for x in targets), targets
 
@@ -321,8 +321,11 @@ def test_many_engines_in_a_table():
     assert re.findall(r'<span class="cited[^"]*">([^<]*)</span>', row) == ["non cité", "non posée", "pas de réponse IA", "non relevé"], row
     assert "Moteurs non relevés : Meta AI (onglet fermé)." in cit, cit
     assert "Pas de réponse IA : 1." in cit and "Relevé interrompu." in cit, cit
-    assert '<span class="value">1 sur 1</span><span class="label">site cité par Google, Aperçu IA</span>' in out
-    assert '<span class="value">0 sur 1</span><span class="label">site cité par Perplexity (API)</span>' in out
+    top = out[out.index('class="verdict"'):out.index('class="cover-main')]
+    rows = re.findall(r'<span>(.*?)</span><i style="--v:(\d+)%"></i><b>(\d+) sur (\d+)</b>', top)
+    assert rows[0] == ("Google, Aperçu IA", "100", "1", "1") and ("Perplexity (API)", "0", "0", "1") in rows, rows
+    assert [int(r[1]) for r in rows] == sorted((int(r[1]) for r in rows), reverse=True), rows
+    assert "Meta AI" not in top and "site cité par" not in out, "an engine nobody could read has no row"
     assert "Guide &lt;b&gt; <small>guide.example</small>" in cit and 'href="https://guide.example/"' not in cit, "no address, no link"
     assert re.search(r'class="ours"><span>exemple.fr</span>.*?par \d moteur', cit), cit
 
@@ -331,13 +334,23 @@ def test_unread_answer_is_not_a_miss():
     """An answer that could not be read is left out of the totals, and never shown as "not cited"."""
     r = dict(report(), chatgpt=chatgpt())
     out = render.render(r, CSS)
-    assert '<span class="value">0 sur 1</span><span class="label">site cité par ChatGPT</span>' in out, out[:4000]
+    assert '<span>ChatGPT</span><i style="--v:0%"></i><b>0 sur 1</b>' in out, out[:4000]
     cit = section(out, "Êtes-vous cité ?")
     assert "<strong>0 sur 1</strong>" in cit and "Réponse non relevée : 1." in cit and "ChatGPT : non relevé" in cit, cit
     assert "mémoire" not in out
     for q in r["chatgpt"]["questions"]:
         q.update(cited_level=None, read_level=None, read=[], cited=[], queries=[])
-    assert "site cité par ChatGPT" not in render.render(r, CSS), "nothing read, no figure on the cover"
+    assert "<span>ChatGPT</span><i" not in render.render(r, CSS), "nothing read, no figure on the cover"
+
+
+def test_verdict():
+    def said(*levels):
+        return {"brand": "<b>Exemple</b>", "citation_test": {"engine": "Claude", "questions": [
+            {"question": "q%d" % i, "cited": x, "sources": []} for i, x in enumerate(levels)]}}
+    assert "<h2>2 réponses d'IA sur 3 citent &lt;b&gt;Exemple&lt;/b&gt;</h2>" in render.verdict(said("domaine", "page auditée", "non"))
+    assert "<h2>1 réponse d'IA sur 2 cite " in render.verdict(said("domaine", "non", None))
+    assert "<h2>Aucune réponse d'IA ne cite &lt;b&gt;Exemple&lt;/b&gt;, sur 2</h2>" in render.verdict(said("non", "non"))
+    assert render.verdict(said(None, None)) == "" == render.verdict({}), "no readable answer, no verdict"
 
 
 def test_action_on_many_pages_folds_them():

@@ -125,7 +125,7 @@ The folder is meant to be committed (the skill prints the command, never commits
 
 GEO audits (will AI answer engines understand, trust and cite a website?) run on your Claude Code subscription, with no API key. Installed by the bootstrap. Its grids, scripts and report style come from [aaron-marketing-skills](https://github.com/aaron-he-zhu/aaron-marketing-skills), [geo-seo-claude](https://github.com/zubair-trabzada/geo-seo-claude) and [ayrank-skills](https://github.com/ay-automate/ayrank-skills), copied with attribution in [`NOTICE`](plugins/osho-geo/NOTICE). Every skill and script is listed in [docs/skills.md](docs/skills.md).
 
-Say *"audit GEO"* with one or more URLs, or a site: the skill samples its sitemap by page type (home, services, articles, about, contact, other), shows the time for the sample and for the whole site, and lets you choose. All the questions that do not depend on the pages come in that first message. A local dashboard then follows the audit live in your browser (pages judged, engines asked, the report), and tells you, at the top and in the tab title, when a browser tab waits for you. If the audit is interrupted, say it again the same day to resume where it stopped: progress is read from the files of the audit folder.
+Say *"audit GEO"* with one or more URLs, or a site: the skill samples its sitemap by page type (home, services, articles, about, contact, other), shows the time for the sample and for the whole site, and lets you choose. All the questions that do not depend on the pages come in that first message. A local dashboard then follows the audit live in your browser, with the client's logo: the steps, a stream of what just happened, the score and the citations as they build up. It tells you, at the top and in the tab title, when a browser tab waits for you. If the audit is interrupted, say it again the same day to resume where it stopped: progress is read from the files of the audit folder.
 
 The audit runs in steps, each a skill you can also call alone: *"note ces pages"* (`geo-pages`: facts, judgement, scores), *"est-ce que ChatGPT nous cite"* or *"relance les moteurs"* (`geo-moteurs`: the citation test), *"refais le rapport"* (`geo-rapport`). Page judging and the engines run at the same time.
 
@@ -153,6 +153,7 @@ limites.txt       limits noted along the way, for the report
 chatgpt.json      pages ChatGPT read and cited per question
 moteurs/          the same for each other engine (engines.py)
 domain.json       AI bots in robots.txt, llms.txt, Search for Agents, Wikidata (collect.py domain)
+logo.*            the site's logo, shown by the dashboard (collect.py domain)
 pages/<slug>/     page.html, page.json (script facts, collect.py pages), run.json (80 criteria), findings.json, score.json
 ```
 
