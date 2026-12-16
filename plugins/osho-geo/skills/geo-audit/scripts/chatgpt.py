@@ -9,14 +9,15 @@ Usage:
   uv run chatgpt.py ask <questions.txt> --out <chatgpt.json> [--signed-in] [--resume]
   uv run chatgpt.py login        opens Chrome on the script's own profile; sign in there, then close the window
 
-Signed out (default): fresh temporary profile, no account; gives the pages read and cited.
+Signed out (default): a fresh temporary profile per question, no account, each window closed before the next
+opens; gives the pages read and cited. Signed in keeps one window open for every question.
 --resume: keeps the answers already read in <chatgpt.json> and asks the other questions.
 --signed-in: uses the profile of `login`; also gives the search queries, which only that mode returns.
 The network address is never relied on: every response is read and the one that holds the search is kept.
 When none is recognised, <out>-inconnu.txt lists the key paths that hold web addresses, and nothing else of the
 responses: they carry tokens and account data. A question left unread has three empty lists and "found_at" null.
 A captcha or a sign-in wall is never worked around: the window waits for the user, then the script stops. It also
-stops after two unread questions in a row. "error" is null only when every question was asked.
+stops after ten unread questions in a row. "error" is null only when every question was asked.
 Only `ask` needs Playwright; the parsing is standard library.
 """
 import argparse
@@ -44,7 +45,8 @@ ANSWER_LIMIT = 180  # seconds for one answer
 SILENT_LIMIT = 60  # seconds before a still page without any search counts as answered
 HUMAN_LIMIT = 180  # seconds left to the user in front of a captcha
 PAUSE = 8  # seconds between two questions
-# A site that stops answering without an account. The user may sign in; no new profile is opened to start again.
+UNREAD_LIMIT = 10  # consecutive unreadable questions before giving up; each starts a fresh private window anyway
+# A site that stops answering without an account. The user may sign in.
 WALL = re.compile(r"(connectez-vous|inscrivez-vous|sign in|sign up|log in)( (ou|or) [^.]{3,30})? (pour|to) (continu|l.envoyer|send)", re.I)
 
 READ_KEYS = {"search_result_groups", "searchSources", "search_sources"}
@@ -388,7 +390,8 @@ def already_read(out, mode):
         return {}
 
 
-CHATGPT = SimpleNamespace(name="ChatGPT", home=HOME, parse=parse, gate=None, ask=ask, retry=" Cherche sur le web.")
+CHATGPT = SimpleNamespace(name="ChatGPT", home=HOME, parse=parse, gate=None, ask=ask, retry=" Cherche sur le web.",
+                          fresh=True)  # signed out: a new private window per question
 
 
 @contextmanager
@@ -433,9 +436,11 @@ def drive(tasks, pages=()):
             del due[task]
 
 
-def collect(page, questions, out, site, desk, signed_in=False, resume=False, mode=None, failed=None, errors=None):
+def collect(page, questions, out, site, desk, signed_in=False, resume=False, mode=None, failed=None, errors=None,
+            window=None, pages=None):
     """Asks every question to `site` in the tab `page` and writes `out` after each one. Never raises: the reason
-    of a stop goes into "error", and into `errors[out]`. `failed`: why nothing can be asked at all."""
+    of a stop goes into "error", and into `errors[out]`. `failed`: why nothing can be asked at all. `window`: a
+    fresh private window per question (then `page` is None); `pages` is the live list `drive` watches."""
     errors = {} if errors is None else errors
     result = {"engine": site.name, "mode": mode or ("connecté" if signed_in else "sans compte"),
               "observed_at": date.today().isoformat(), "asked": len(questions), "questions": [],
@@ -456,7 +461,7 @@ def collect(page, questions, out, site, desk, signed_in=False, resume=False, mod
     try:
         if failed:
             raise Stop(failed)
-        yield from ask_all(page, questions, signed_in, result, save, out, kept, site, desk)
+        yield from ask_all(page, questions, signed_in, result, save, out, kept, site, desk, window, pages)
         result["error"] = None
     except Stop as exc:
         result["error"] = str(exc)[:300]
@@ -469,45 +474,79 @@ def collect(page, questions, out, site, desk, signed_in=False, resume=False, mod
     print("%s : %s" % (site.name, result["error"] or "complet"), flush=True)
 
 
-def ask_all(page, questions, signed_in, result, save, out, kept, site, desk):
+def ask_one(page, question, signed_in, site, desk):
+    """One question in a ready tab: asks, and asks once more for a web search when the answer held no source.
+    Returns (record, bodies seen, address or None)."""
+    forced = False
+    where, found, seen = yield from site.ask(page, question, signed_in, site, desk)
+    if not found["read"] and site.retry:  # answered from memory, or unread: ask once more, for a web search
+        forced = True
+        yield PAUSE
+        where, found, seen = yield from site.ask(page, question + site.retry, signed_in, site, desk)
+    return dict(question=question, forced=forced, found_at=where, **found), seen, where
+
+
+def ask_all(page, questions, signed_in, result, save, out, kept, site, desk, window=None, pages=None):
+    """Asks every question not already kept. With `window` (a context manager giving a tab factory), each question
+    gets a fresh private window, opened and closed around it; `pages` is the live list `drive` watches, kept in
+    step. Without `window`, every question is asked in the tab `page`."""
     records = dict(kept)
     unread = 0  # in a row
     for i, question in enumerate(questions, 1):
         if question in kept:
             continue
-        if len(records) > len(kept):
+        if window is None and len(records) > len(kept):  # fresh: opening a new window is the pause between questions
             yield PAUSE
-        forced = False
-        where, found, seen = yield from site.ask(page, question, signed_in, site, desk)
-        if not found["read"] and site.retry:  # answered from memory, or unread: ask once more, for a web search
-            forced = True
-            yield PAUSE
-            where, found, seen = yield from site.ask(page, question + site.retry, signed_in, site, desk)
-        records[question] = dict(question=question, forced=forced, found_at=where, **found)
+        if window is not None:  # a fresh private window per question, closed as soon as it is answered
+            try:
+                manager = window()
+                tab = manager.__enter__()
+            except Exception:
+                raise Stop(NO_CHROME)  # Chrome or Playwright could not start
+            page = tab()
+            pages.append(page)
+            try:
+                record, seen, where = yield from ask_one(page, question, signed_in, site, desk)
+            finally:
+                pages.remove(page)
+                try:
+                    manager.__exit__(None, None, None)
+                except Exception:  # the user closed the window
+                    pass
+        else:
+            record, seen, where = yield from ask_one(page, question, signed_in, site, desk)
+        records[question] = record
         result["questions"] = [records[q] for q in questions if q in records]
         save()
         print("%s %d/%d : %s" % (site.name, i, len(questions), "%d recherches, %d pages lues, %d citées" % (
-            len(found["queries"]), len(found["read"]), len(found["cited"])) if where else "non relevée"), flush=True)
+            len(record["queries"]), len(record["read"]), len(record["cited"])) if where else "non relevée"), flush=True)
         unread = 0 if where else unread + 1
         if not where:
             lines = ["# %s\n%s" % (url, "\n".join(outline(text))) for url, text in seen if outline(text)]
             (out.parent / (out.stem + "-inconnu.txt")).write_text("\n\n".join(lines) + "\n", encoding="utf-8")
-        if unread == 2:
-            raise Stop("deux questions de suite sans réponse lisible : limite atteinte, ou format changé")
+        if unread == UNREAD_LIMIT:
+            raise Stop("%d questions de suite sans réponse lisible : limite atteinte, ou format changé" % UNREAD_LIMIT)
 
 
 def run(questions, out, signed_in, resume=False):
-    """ChatGPT alone, in its own window. Returns the reason of a stop, or None."""
-    started, errors, desk = False, {}, Desk(out.parent / "a-toi.json")
+    """ChatGPT alone. Signed out: a fresh private window per question, opened inside collect. Signed in: its own
+    window kept open, so the account is not asked to sign in again. Returns the reason of a stop, or None."""
+    errors, desk = {}, Desk(out.parent / "a-toi.json")
+    if not signed_in:
+        pages = []
+        drive([collect(None, questions, out, CHATGPT, desk, False, resume, errors=errors,
+                       window=lambda: window(False), pages=pages)], pages)
+        return errors[out]
+    started = False
     try:
-        with window(signed_in) as tab:
+        with window(True) as tab:
             page, started = tab(), True
-            drive([collect(page, questions, out, CHATGPT, desk, signed_in, resume, errors=errors)], [page])
+            drive([collect(page, questions, out, CHATGPT, desk, True, resume, errors=errors)], [page])
     except Exception as exc:
         if started:
             raise
         print(str(exc).splitlines()[0][:300], file=sys.stderr)
-        drive([collect(None, questions, out, CHATGPT, desk, signed_in, resume, failed=NO_CHROME, errors=errors)])
+        drive([collect(None, questions, out, CHATGPT, desk, True, resume, failed=NO_CHROME, errors=errors)])
     return errors[out]
 
 
